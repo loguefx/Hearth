@@ -137,6 +137,20 @@ export interface SystemInfo {
   hostname: string;
 }
 
+export interface WifiNetwork {
+  ssid: string;
+  signal: number;
+  secure: boolean;
+  active: boolean;
+}
+
+export interface WifiStatus {
+  available: boolean;
+  connected?: string;
+  ethernet: boolean;
+  message?: string;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -187,6 +201,8 @@ export const api = {
   cecAction: (action: 'wake' | 'standby' | 'rescan') => post<CECStatus>('/api/cec/action', { action }),
   system: () => get<SystemInfo>('/api/system'),
   power: (action: 'reboot' | 'poweroff') => post('/api/system/power', { action }),
+  wifi: (scan = true) => get<{ status: WifiStatus; networks: WifiNetwork[]; error?: string }>('/api/wifi?scan=' + (scan ? '1' : '0')),
+  wifiConnect: (ssid: string, password: string) => post<WifiStatus>('/api/wifi/connect', { ssid, password }),
   update: () => get<UpdateStatus>('/api/update'),
   checkUpdate: () => post<UpdateStatus>('/api/update/check'),
   installUpdate: () => post<UpdateStatus>('/api/update/install'),

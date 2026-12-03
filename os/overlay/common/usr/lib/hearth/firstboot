@@ -1,0 +1,11 @@
+#!/bin/sh
+# Grow the root partition and filesystem to fill the USB stick / SD card.
+set -eu
+SRC=$(findmnt -no SOURCE /)
+DEV=$(basename "$SRC")
+PART=$(cat "/sys/class/block/$DEV/partition")
+DISK=/dev/$(lsblk -no PKNAME "$SRC" | head -1)
+growpart "$DISK" "$PART" || true   # exits 1 when there's nothing to grow
+resize2fs "$SRC"
+mkdir -p /var/lib/hearth
+touch /var/lib/hearth/.firstboot-done

@@ -119,6 +119,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/cec/action", s.cecAction)
 	api.HandleFunc("GET /api/system", s.system)
 	api.HandleFunc("POST /api/system/power", s.power)
+	api.HandleFunc("GET /api/wifi", s.wifiList)
+	api.HandleFunc("POST /api/wifi/connect", s.wifiConnect)
 	api.HandleFunc("GET /api/update", s.updateStatus)
 	api.HandleFunc("POST /api/update/check", s.updateCheck)
 	api.HandleFunc("POST /api/update/install", s.updateInstall)

@@ -1,0 +1,26 @@
+# Hearth — one image for Raspberry Pi 3, 4 and 5.
+arm_64bit=1
+# kernel8.img (4K memory pages) on every model: Widevine DRM needs 4K pages, and it
+# keeps Pi 3, 4 and 5 identical.
+kernel=kernel8.img
+auto_initramfs=1
+max_framebuffers=2
+disable_overscan=1
+disable_splash=1
+camera_auto_detect=0
+display_auto_detect=0
+dtparam=audio=on
+
+[pi3]
+# Pi 3 has 1 GB shared memory: reserve enough contiguous memory for 1080p H.264 decode.
+dtoverlay=vc4-kms-v3d,cma-256
+
+[pi4]
+dtoverlay=vc4-kms-v3d
+hdmi_enable_4kp60=1
+arm_boost=1
+
+[pi5]
+dtoverlay=vc4-kms-v3d
+
+[all]

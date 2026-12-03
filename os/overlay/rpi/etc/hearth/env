@@ -1,0 +1,1 @@
+HEARTH_CHROMIUM_FLAGS=--ignore-gpu-blocklist

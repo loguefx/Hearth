@@ -1,0 +1,13 @@
+[Unit]
+Description=Hearth first boot (grow storage to fill the drive)
+ConditionPathExists=!/var/lib/hearth/.firstboot-done
+After=local-fs.target
+Before=hearthd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hearth/firstboot
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

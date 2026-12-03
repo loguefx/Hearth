@@ -1,0 +1,1 @@
+HEARTH_CHROMIUM_FLAGS=--enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiIgnoreDriverChecks --ignore-gpu-blocklist

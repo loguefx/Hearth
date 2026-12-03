@@ -9,9 +9,18 @@ store, casting, HDMI-CEC and over-the-air updates.
 | Milestone | What | State |
 |---|---|---|
 | **1 · Software** | TV interface, app store, Continue watching, phone remote, HDMI-CEC, Jellyfin + local playback, OTA app updates | **Built, runs in dev mode on a PC** |
-| 2 · Device image | Bootable USB/SD images (x86_64 + Raspberry Pi), sway kiosk, Wi-Fi setup, A/B whole-system updates | Next |
+| 2 · Device images | Bootable USB/SD images: any x86_64 PC (BIOS/UEFI/Secure Boot) and Raspberry Pi 3/4/5; Wi-Fi setup; automatic OS updates | **In progress** |
 | 3 · Casting | YouTube cast, AirPlay, DLNA/UPnP, Jellyfin "Play on" receivers | Planned |
 | 4 · Polish | Native Jellyfin browsing, custom player overlay, layer-shell quick panel over apps | Planned |
+
+## Make a bootable stick
+
+```sh
+os/build.sh x86_64      # any PC          → build/images/hearth-0.1.0-x86_64.img.xz
+os/build.sh rpi         # Pi 3 / 4 / 5    → build/images/hearth-0.1.0-rpi.img.xz
+```
+
+Flash with Raspberry Pi Imager or balenaEtcher. Details: [docs/hardware-and-boot.md](docs/hardware-and-boot.md).
 
 ## Run it on your PC (dev mode)
 
@@ -45,7 +54,7 @@ daemon/                 Go: hearthd (single static binary, UI embedded)
   internal/extension    Companion browser extension (watch tracking + Back key)
   internal/update       signed OTA updates with automatic rollback
 ui/                     Svelte 5 TV interface + phone remote
-os/                     device image files (systemd unit, rollback hook) — Milestone 2
+os/                     device images: build.sh, builder (Docker), overlay (files added to the OS)
 docs/                   design docs
 ```
 

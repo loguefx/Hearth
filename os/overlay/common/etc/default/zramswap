@@ -1,0 +1,3 @@
+# Compressed RAM swap: lets 1 GB devices (Pi 3) run a browser app comfortably.
+ALGO=zstd
+PERCENT=50

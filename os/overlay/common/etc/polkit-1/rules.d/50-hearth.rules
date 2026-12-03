@@ -1,0 +1,7 @@
+// Let the Hearth user manage Wi-Fi and restart / power off the device.
+polkit.addRule(function (action, subject) {
+  if (subject.user !== "hearth") return;
+  if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0) return polkit.Result.YES;
+  if (action.id.indexOf("org.freedesktop.login1.reboot") === 0 ||
+      action.id.indexOf("org.freedesktop.login1.power-off") === 0) return polkit.Result.YES;
+});

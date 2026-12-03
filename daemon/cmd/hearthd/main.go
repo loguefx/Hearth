@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	"hearth/internal/launcher"
 	"hearth/internal/pair"
 	"hearth/internal/player"
+	"hearth/internal/sysinfo"
 	"hearth/internal/update"
 	"hearth/internal/watch"
 	"hearth/internal/web"
@@ -46,8 +48,12 @@ func main() {
 		mode    = flag.String("mode", "auto", "window mode: sway | desktop | auto")
 		uiDir   = flag.String("ui", "", "serve the UI from this directory instead of the embedded copy")
 		shell   = flag.Bool("shell", false, "launch the TV shell in a kiosk browser window (the device image sets this)")
+		ctl     = flag.String("ctl", "", "send an action to the running hearthd and exit: home | menu | back | playpause")
 	)
 	flag.Parse()
+	if *ctl != "" {
+		os.Exit(control(*listen, *dataDir, *ctl))
+	}
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	if !*dev && update.StartupCheck(log, *dataDir) {
@@ -69,9 +75,21 @@ func run(log *slog.Logger, dev bool, listen, dataDir, mode, uiDir string, shell 
 			mode = "sway"
 		}
 	}
-	settings, err := config.Open(filepath.Join(dataDir, "settings.json"))
+	settingsPath := filepath.Join(dataDir, "settings.json")
+	_, statErr := os.Stat(settingsPath)
+	settings, err := config.Open(settingsPath)
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
+	}
+	if os.IsNotExist(statErr) {
+		// First start on this device: match defaults to the hardware.
+		if hw := sysinfo.Get(); hw.LowMemory() || hw.Tier == 1 {
+			_, _ = settings.Update(func(s *config.Settings) error {
+				s.ReduceMotion, s.MaxRunningApps = true, 1
+				return nil
+			})
+			log.Info("low-memory device: lighter animations, one background app", "model", hw.Model)
+		}
 	}
 	cat, err := catalog.New()
 	if err != nil {
@@ -212,4 +230,28 @@ func reexec(log *slog.Logger) {
 	}
 	log.Error("restart failed; exiting so the service manager restarts us", "err", err)
 	os.Exit(75)
+}
+
+// control posts one remote action to the local daemon (used by sway key bindings).
+func control(listen, dataDir, action string) int {
+	_, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		port = "7300"
+	}
+	_, key := api.LoadSecrets(filepath.Join(dataDir, "secrets.json"))
+	body := strings.NewReader(fmt.Sprintf(`{"key":%q}`, action))
+	req, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+port+"/api/input", body)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Hearth-Key", key)
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		fmt.Fprintln(os.Stderr, "hearthd said", resp.Status)
+		return 1
+	}
+	return 0
 }

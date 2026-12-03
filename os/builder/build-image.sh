@@ -1,0 +1,179 @@
+#!/bin/bash
+# Build one Hearth disk image. Runs inside the builder container:
+#   docker run --privileged -v /dev:/dev -v <project>:/src -v <out>:/out hearth-builder build-image.sh x86_64|rpi
+set -euo pipefail
+TARGET=${1:?target: x86_64 or rpi}
+VERSION=${VERSION:-0.1.0}
+SRC=/src
+OUT=/out
+WORK=/work/$TARGET
+ROOT=$WORK/rootfs
+IMG=$WORK/hearth-$VERSION-$TARGET.img
+SUITE=trixie
+DEB=http://deb.debian.org/debian
+COMP="main contrib non-free non-free-firmware"
+
+log() { echo -e "\n==> $*"; }
+
+COMMON=(
+  systemd systemd-sysv systemd-timesyncd systemd-resolved dbus dbus-user-session libpam-systemd udev kmod
+  login passwd procps iproute2 ca-certificates curl tzdata
+  network-manager wpasupplicant iw wireless-regdb avahi-daemon libnss-mdns
+  sway polkitd
+  chromium mpv v4l-utils inputattach
+  pipewire pipewire-pulse wireplumber
+  fonts-noto-core fonts-noto-color-emoji
+  libgl1-mesa-dri mesa-va-drivers
+  unattended-upgrades cloud-guest-utils e2fsprogs zram-tools initramfs-tools
+)
+
+case $TARGET in
+  x86_64)
+    ARCH=amd64
+    PKGS=("${COMMON[@]}"
+      linux-image-amd64 intel-microcode amd64-microcode
+      firmware-linux-free firmware-misc-nonfree firmware-realtek firmware-iwlwifi firmware-atheros
+      firmware-amd-graphics firmware-intel-graphics firmware-mediatek firmware-brcm80211 firmware-libertas
+      intel-media-va-driver-non-free vainfo
+      grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed grub2-common)
+    SOURCES=("deb $DEB $SUITE $COMP" "deb $DEB $SUITE-updates $COMP"
+             "deb http://security.debian.org/debian-security $SUITE-security $COMP")
+    ;;
+  rpi)
+    ARCH=arm64
+    PKGS=("${COMMON[@]}"
+      raspi-firmware linux-image-rpi-v8 firmware-brcm80211 bluez-firmware
+      raspberrypi-archive-keyring libwidevinecdm0)
+    SOURCES=("deb $DEB $SUITE $COMP" "deb $DEB $SUITE-updates $COMP"
+             "deb http://security.debian.org/debian-security $SUITE-security $COMP"
+             "deb [signed-by=/usr/share/keyrings/raspberrypi-archive-keyring.gpg] http://archive.raspberrypi.com/debian $SUITE main")
+    ;;
+  *) echo "unknown target $TARGET"; exit 2 ;;
+esac
+
+mkdir -p "$WORK" "$OUT"
+rm -f "$IMG"
+if [ "${REUSE_ROOTFS:-0}" = 1 ] && [ -f "$WORK/.rootfs-ok" ]; then
+  log "Reusing bootstrapped rootfs (REUSE_ROOTFS=1)"
+else
+rm -rf "$ROOT" "$WORK/.rootfs-ok"
+
+log "Bootstrapping Debian $SUITE ($ARCH) with ${#PKGS[@]} packages"
+mmdebstrap --variant=minbase --arch="$ARCH" --components="$COMP" \
+  --aptopt='APT::Install-Recommends "false"' \
+  --include="$(IFS=,; echo "${PKGS[*]}")" \
+  --setup-hook='mkdir -p "$1/usr/share/keyrings" && cp /usr/share/keyrings/raspberrypi-archive-keyring.gpg "$1/usr/share/keyrings/"' \
+  --setup-hook='mkdir -p "$1/boot/firmware"' \
+  "$SUITE" "$ROOT" "${SOURCES[@]}"
+
+log "Adding Hearth"
+cp -a "$SRC/os/overlay/common/." "$ROOT/"
+cp -a "$SRC/os/overlay/$TARGET/." "$ROOT/"
+install -D -m 0755 "$SRC/build/hearthd-$ARCH" "$ROOT/opt/hearth/bin/hearthd"
+
+cat > "$ROOT/tmp/setup.sh" <<'SETUP'
+set -eux
+export DEBIAN_FRONTEND=noninteractive
+for g in render input video audio netdev; do getent group $g >/dev/null || groupadd -r $g; done
+useradd -m -u 1000 -s /bin/bash -G video,render,input,audio,netdev hearth
+passwd -l hearth
+mkdir -p /var/lib/hearth
+chown -R hearth:hearth /opt/hearth /var/lib/hearth
+echo hearth > /etc/hostname
+printf '127.0.0.1\tlocalhost\n127.0.1.1\thearth\n::1\tlocalhost ip6-localhost ip6-loopback\n' > /etc/hosts
+echo 'LANG=C.UTF-8' > /etc/default/locale
+systemctl enable hearth-session.service hearthd.service hearth-firstboot.service \
+  NetworkManager.service avahi-daemon.service systemd-timesyncd.service systemd-resolved.service \
+  zramswap.service unattended-upgrades.service
+[ -f /etc/systemd/system/hearth-widevine.timer ] && systemctl enable hearth-widevine.timer
+systemctl set-default graphical.target
+systemctl mask getty@tty1.service
+: > /etc/machine-id
+rm -f /var/lib/dbus/machine-id
+apt-get clean
+rm -rf /var/lib/apt/lists/* /tmp/setup.sh
+SETUP
+chroot "$ROOT" /bin/bash /tmp/setup.sh
+touch "$WORK/.rootfs-ok"
+fi
+
+log "Creating disk image"
+ROOT_USED_MB=$(du -sm --exclude=./proc --exclude=./sys "$ROOT" | cut -f1)
+echo "rootfs uses ${ROOT_USED_MB} MB"
+# Generous margin for filesystem overhead and first-boot writes; the partition grows to
+# fill the stick/card on first boot, and empty space compresses to nothing in the .xz.
+ROOT_MB=$(( ROOT_USED_MB * 130 / 100 + 800 ))
+if [ "$TARGET" = x86_64 ]; then
+  BOOT_MB=256; SIZE_MB=$(( 2 + BOOT_MB + ROOT_MB ))
+  truncate -s ${SIZE_MB}M "$IMG"
+  sfdisk -q "$IMG" <<PT
+label: gpt
+size=1MiB, type=21686148-6449-6E6F-744E-656564454649, name="bios"
+size=${BOOT_MB}MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="esp"
+type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name="hearth-root"
+PT
+else
+  BOOT_MB=512; SIZE_MB=$(( 4 + BOOT_MB + ROOT_MB ))
+  truncate -s ${SIZE_MB}M "$IMG"
+  sfdisk -q "$IMG" <<PT
+label: dos
+start=4MiB, size=${BOOT_MB}MiB, type=c
+type=83
+PT
+fi
+
+LOOP=$(losetup -fP --show "$IMG")
+trap 'umount -R /mnt/hearth 2>/dev/null || true; losetup -d "$LOOP" 2>/dev/null || true' EXIT
+partprobe "$LOOP" 2>/dev/null || true; sleep 1
+if [ "$TARGET" = x86_64 ]; then BOOTP=${LOOP}p2; ROOTP=${LOOP}p3; else BOOTP=${LOOP}p1; ROOTP=${LOOP}p2; fi
+mkfs.vfat -F 32 -n HEARTHBOOT "$BOOTP" >/dev/null
+mkfs.ext4 -q -m 1 -L hearth-root -O ^orphan_file "$ROOTP"
+ROOT_UUID=$(blkid -s UUID -o value "$ROOTP")
+BOOT_UUID=$(blkid -s UUID -o value "$BOOTP")
+
+mkdir -p /mnt/hearth
+mount "$ROOTP" /mnt/hearth
+echo "image ${SIZE_MB} MB, root partition planned ${ROOT_MB} MB:"
+lsblk -o NAME,SIZE,FSTYPE "$LOOP"; df -h /mnt/hearth | tail -1
+rsync -aHAX --exclude='/boot/firmware/*' "$ROOT/" /mnt/hearth/
+
+if [ "$TARGET" = x86_64 ]; then
+  mkdir -p /mnt/hearth/boot/efi
+  mount "$BOOTP" /mnt/hearth/boot/efi
+  cat > /mnt/hearth/etc/fstab <<FSTAB
+UUID=$ROOT_UUID  /          ext4  defaults,noatime,commit=60  0 1
+UUID=$BOOT_UUID  /boot/efi  vfat  umask=0077                  0 2
+FSTAB
+  for d in dev proc sys; do mount --rbind /$d /mnt/hearth/$d; done
+  log "Installing bootloaders (legacy BIOS + UEFI with Secure Boot)"
+  chroot /mnt/hearth grub-install --target=i386-pc --recheck "$LOOP"
+  chroot /mnt/hearth grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --uefi-secure-boot --no-nvram
+  chroot /mnt/hearth update-grub
+  chroot /mnt/hearth update-initramfs -u -k all
+else
+  PARTUUID=$(blkid -s PTUUID -o value "$LOOP")
+  mkdir -p /mnt/hearth/boot/firmware
+  mount "$BOOTP" /mnt/hearth/boot/firmware
+  cp -r --no-preserve=ownership,mode "$ROOT/boot/firmware/." /mnt/hearth/boot/firmware/
+  echo "console=tty3 root=PARTUUID=$PARTUUID-02 rootfstype=ext4 fsck.repair=yes rootwait quiet loglevel=3 vt.global_cursor_default=0 logo.nologo cfg80211.ieee80211_regdom=US" \
+    > /mnt/hearth/boot/firmware/cmdline.txt
+  cat > /mnt/hearth/etc/fstab <<FSTAB
+PARTUUID=$PARTUUID-02  /              ext4  defaults,noatime,commit=60  0 1
+PARTUUID=$PARTUUID-01  /boot/firmware vfat  defaults                    0 2
+FSTAB
+  log "Boot partition contents"
+  ls /mnt/hearth/boot/firmware | tr '\n' ' '; echo
+  for f in kernel8.img initramfs8 bcm2710-rpi-3-b.dtb bcm2710-rpi-3-b-plus.dtb bcm2711-rpi-4-b.dtb bcm2712-rpi-5-b.dtb start4.elf config.txt cmdline.txt; do
+    [ -e "/mnt/hearth/boot/firmware/$f" ] && echo "  ok      $f" || echo "  MISSING $f"
+  done
+fi
+
+sync
+umount -R /mnt/hearth
+losetup -d "$LOOP"; trap - EXIT
+
+log "Compressing"
+xz -T0 -6 -k -f "$IMG"
+mv "$IMG.xz" "$OUT/"
+cp --sparse=always "$IMG" "$OUT/" 2>/dev/null || true
+ls -lh "$OUT"/hearth-$VERSION-$TARGET.img*

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Installs/refreshes the Widevine DRM module (needed by Netflix, Hulu, Disney+ …) from
+# Google's Chrome package into /opt/WidevineCdm, the same place it lives on Pi devices.
+set -eu
+DEST=/opt/WidevineCdm
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+curl -fsSL --retry 3 -o "$TMP/chrome.deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+dpkg-deb -x "$TMP/chrome.deb" "$TMP/x"
+NEW="$TMP/x/opt/google/chrome/WidevineCdm"
+[ -f "$NEW/manifest.json" ] || { echo "no Widevine in Chrome package" >&2; exit 1; }
+if [ -f "$DEST/manifest.json" ] && cmp -s "$NEW/manifest.json" "$DEST/manifest.json"; then
+  echo "Widevine is up to date"; exit 0
+fi
+rm -rf "$DEST.new"
+cp -r "$NEW" "$DEST.new"
+rm -rf "$DEST"
+mv "$DEST.new" "$DEST"
+echo "Widevine installed: $(grep -o '"version": *"[^"]*"' "$DEST/manifest.json")"

@@ -1,0 +1,25 @@
+# The TV screen: sway (a minimal Wayland compositor) as the "hearth" user on tty1.
+[Unit]
+Description=Hearth kiosk session
+After=systemd-user-sessions.service systemd-logind.service
+Conflicts=getty@tty1.service
+
+[Service]
+User=hearth
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+Environment=XDG_SESSION_TYPE=wayland
+ExecStart=/usr/bin/sway --unsupported-gpu -c /etc/hearth/sway.conf
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical.target

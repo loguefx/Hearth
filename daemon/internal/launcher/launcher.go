@@ -111,6 +111,7 @@ func (l *Launcher) Open(app catalog.App, url string) error {
 		_ = l.swaymsg("workspace app-" + app.ID)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -135,6 +136,7 @@ func (l *Launcher) browserArgs(app catalog.App, url string) []string {
 	if !l.browserIsChromium {
 		return []string{"--new-window", url}
 	}
+	l.linkWidevine(filepath.Join(l.profiles, app.ID))
 	args := []string{
 		"--user-data-dir=" + filepath.Join(l.profiles, app.ID),
 		"--app=" + url,
@@ -152,9 +154,28 @@ func (l *Launcher) browserArgs(app catalog.App, url string) []string {
 		args = append(args, "--user-agent="+app.UserAgent)
 	}
 	if l.Mode == "sway" {
-		args = append(args, "--kiosk")
+		args = append(args, "--kiosk", "--ozone-platform=wayland")
 	}
 	return append(args, l.extraFlags...)
+}
+
+// linkWidevine points a Chromium profile at the system Widevine CDM (/opt/WidevineCdm on
+// every Hearth device) using the same hint file Chromium's component updater writes, so
+// DRM services work without relying on distro-specific Chromium build options.
+func (l *Launcher) linkWidevine(profile string) {
+	dir := os.Getenv("HEARTH_WIDEVINE_DIR")
+	if dir == "" {
+		dir = "/opt/WidevineCdm"
+	}
+	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err != nil {
+		return
+	}
+	hintDir := filepath.Join(profile, "WidevineCdm")
+	if err := os.MkdirAll(hintDir, 0o755); err != nil {
+		return
+	}
+	hint, _ := json.Marshal(map[string]string{"Path": dir})
+	_ = os.WriteFile(filepath.Join(hintDir, "latest-component-updated-widevine-cdm"), hint, 0o644)
 }
 
 // ShellArgs returns the command used to show the TV interface itself.
@@ -162,25 +183,40 @@ func (l *Launcher) StartShell(shellURL string) error {
 	if l.browser == "" || !l.browserIsChromium {
 		return fmt.Errorf("chromium is required for the shell")
 	}
-	_ = l.swaymsg("workspace shell")
-	args := []string{
-		"--user-data-dir=" + filepath.Join(l.profiles, "_shell"),
-		"--app=" + shellURL, "--class=sb-shell", "--kiosk",
-		"--no-first-run", "--noerrdialogs", "--disable-session-crashed-bubble",
-		"--disable-infobars", "--disable-translate", "--ozone-platform-hint=auto",
-		"--disable-pinch", "--overscroll-history-navigation=0",
-	}
-	cmd := exec.Command(l.browser, append(args, l.extraFlags...)...)
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	go func() {
-		err := cmd.Wait()
-		l.log.Error("shell exited, restarting", "err", err)
-		time.Sleep(time.Second)
-		_ = l.StartShell(shellURL)
-	}()
+	go l.superviseShell(shellURL)
 	return nil
+}
+
+// superviseShell keeps the TV interface running, backing off if it keeps crashing.
+func (l *Launcher) superviseShell(shellURL string) {
+	backoff := time.Second
+	for {
+		_ = l.swaymsg("workspace shell")
+		args := []string{
+			"--user-data-dir=" + filepath.Join(l.profiles, "_shell"),
+			"--app=" + shellURL, "--class=sb-shell", "--kiosk",
+			"--no-first-run", "--noerrdialogs", "--disable-session-crashed-bubble",
+			"--disable-infobars", "--disable-translate", "--ozone-platform-hint=auto",
+			"--disable-pinch", "--overscroll-history-navigation=0", "--password-store=basic",
+		}
+		if l.Mode == "sway" {
+			args = append(args, "--ozone-platform=wayland")
+		}
+		cmd := exec.Command(l.browser, append(args, l.extraFlags...)...)
+		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+		started := time.Now()
+		err := cmd.Start()
+		if err == nil {
+			err = cmd.Wait()
+		}
+		if time.Since(started) > time.Minute {
+			backoff = time.Second
+		} else if backoff < 30*time.Second {
+			backoff *= 2
+		}
+		l.log.Error("shell exited, restarting", "err", err, "retry_in", backoff)
+		time.Sleep(backoff)
+	}
 }
 
 // Home shows the Hearth home screen. Apps keep running in the background.
@@ -227,7 +263,7 @@ func (l *Launcher) Foreground() string {
 	if l.Mode != "sway" {
 		return ""
 	}
-	out, err := exec.Command("swaymsg", "-t", "get_workspaces", "-r").Output()
+	out, err := swayCmd("-t", "get_workspaces", "-r").Output()
 	if err != nil {
 		return ""
 	}
@@ -272,7 +308,7 @@ func (l *Launcher) swaymsg(cmd string) error {
 	if l.Mode != "sway" {
 		return nil
 	}
-	out, err := exec.Command("swaymsg", cmd).CombinedOutput()
+	out, err := swayCmd(cmd).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("swaymsg %q: %v: %s", cmd, err, out)
 	}
@@ -287,4 +323,20 @@ func remove(list []string, s string) []string {
 		}
 	}
 	return out
+}
+
+// swayCmd runs swaymsg against the kiosk session. When hearthd runs as a system service,
+// SWAYSOCK isn't inherited, so find the socket in the user's runtime dir.
+func swayCmd(args ...string) *exec.Cmd {
+	cmd := exec.Command("swaymsg", args...)
+	if os.Getenv("SWAYSOCK") == "" {
+		dir := os.Getenv("XDG_RUNTIME_DIR")
+		if dir == "" {
+			dir = fmt.Sprintf("/run/user/%d", os.Getuid())
+		}
+		if socks, _ := filepath.Glob(filepath.Join(dir, "sway-ipc.*.sock")); len(socks) > 0 {
+			cmd.Env = append(os.Environ(), "SWAYSOCK="+socks[len(socks)-1])
+		}
+	}
+	return cmd
 }

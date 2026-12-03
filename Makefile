@@ -28,7 +28,7 @@ ui/node_modules: ui/package.json
 
 ui: ui/node_modules
 	cd ui && npm run build
-	rm -rf daemon/internal/web/dist && cp -r ui/dist daemon/internal/web/dist
+	rm -rf daemon/internal/web/dist && cp -r ui/dist daemon/internal/web/dist && touch daemon/internal/web/dist/.keep
 
 daemon: ui
 	cd daemon && CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o ../$(OUT)/hearthd ./cmd/hearthd

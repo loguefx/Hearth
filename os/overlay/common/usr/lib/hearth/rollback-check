@@ -4,13 +4,14 @@
 # (hearthd does the same check itself; this covers crashes before its code runs.)
 STATE=/var/lib/hearth/update-pending.json
 BIN=/opt/hearth/bin/hearthd
-[ -f "$STATE" ] || exit 0
-N=$(cat /run/hearth-start-attempts 2>/dev/null || echo 0)
+COUNT=/run/hearth/start-attempts
+[ -f "$STATE" ] || { rm -f "$COUNT"; exit 0; }
+N=$(cat "$COUNT" 2>/dev/null || echo 0)
 N=$((N + 1))
-echo "$N" > /run/hearth-start-attempts
+echo "$N" > "$COUNT"
 if [ "$N" -gt 3 ] && [ -f "$BIN.old" ]; then
   echo "hearth: update keeps failing, restoring previous version" >&2
   mv -f "$BIN.old" "$BIN"
-  rm -f "$STATE" /run/hearth-start-attempts
+  rm -f "$STATE" "$COUNT"
 fi
 exit 0

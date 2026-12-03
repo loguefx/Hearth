@@ -7,7 +7,7 @@ You flash a USB stick **once**. After that, every Hearth updates itself over the
 | Layer | What updates | How | Status |
 |---|---|---|---|
 | **App** | `hearthd` + the whole TV interface (it's embedded in the binary) | Signed binary swap + restart | **Built** |
-| **System** | Kernel, Chromium, drivers, firmware | A/B system partitions (see hardware-and-boot.md) from the same feed | Milestone 2 |
+| **System** | Kernel, Chromium, drivers, firmware, security fixes | Debian (and Raspberry Pi) package updates, installed automatically; reboots at 04:00 only when a kernel update needs it | **Built into the images** |
 
 Most changes (new screens, fixes, new store apps, new service adapters) are app updates:
 ~8 MB download, about one second of downtime, no reboot.
@@ -34,7 +34,7 @@ every 6 h ──► fetch <feed>/<channel>.json
 - **Nothing unsigned ever installs.** A tampered manifest, a manifest signed by another key,
   or a binary whose checksum doesn't match is rejected (covered by tests).
 - **Rollback** happens in two places: `hearthd` checks on start, and the systemd
-  `ExecStartPre` hook (`os/rootfs/usr/lib/hearth/rollback-check`) covers a binary that
+  `ExecStartPre` hook (`os/overlay/common/usr/lib/hearth/rollback-check`) covers a binary that
   crashes before its own code runs.
 - **Channels:** `stable` (default) and `beta`, switchable in Settings → Updates.
 - **Manual control:** Settings → Updates → Check for updates / Install, or turn auto-install off.
@@ -51,9 +51,8 @@ every 6 h ──► fetch <feed>/<channel>.json
    devices can't be updated without re-flashing).
 2. Put the project on GitHub and add a repository secret **`HEARTH_UPDATE_KEY`** with the
    contents of `keys/update.key` (Settings → Secrets and variables → Actions).
-3. Build the USB image with the feed baked in:
-   `FEED=https://github.com/loguefx/Hearth/releases/latest/download`.
-   (A device's feed can also be changed in settings.)
+3. The feed (`https://github.com/loguefx/Hearth/releases/latest/download`) is the default in
+   the Makefile, so every build and image already points at it.
 
 ## Shipping an update
 
@@ -75,3 +74,8 @@ upload the three files in `build/` to that folder; point devices' feed at it.
 The full path was tested end-to-end with a throwaway key: v0.1.0 found v0.2.0 on a local
 feed, verified it, installed it and restarted into it (≈0.3 s); after two simulated failed
 starts it rolled back to v0.1.0 on its own.
+
+## Later hardening (optional)
+
+Read-only A/B system partitions (whole-OS image swaps with rollback) can be added on top
+of this. For now, package updates keep things simpler and identical on every device.

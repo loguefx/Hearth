@@ -4,6 +4,7 @@
   import { focusInitial } from '../lib/nav';
   import { attempt, go, loadCatalog, loadContinue, loadState, saveSettings, toast, ui } from '../lib/store.svelte';
   import SettingRow from './SettingRow.svelte';
+  import Wifi from './Wifi.svelte';
 
   let { section = 'display' }: { section?: string } = $props();
   // svelte-ignore state_referenced_locally
@@ -150,7 +151,8 @@
       {:else if current === 'network'}
         <SettingRow navId="first-network" label="Addresses" value={sys?.addresses?.join(', ') || '…'} onclick={() => api.system().then((v) => (sys = v))} />
         <SettingRow label="Device name on the network" value={sys?.hostname ?? '…'} />
-        <SettingRow label="Wi-Fi" detail="Wi-Fi setup on the TV arrives with the device image (Milestone 2). Ethernet works automatically." />
+        <p class="note dim">Wi-Fi</p>
+        <Wifi navPrefix="net" />
 
       {:else if current === 'casting'}
         <SettingRow navId="first-casting" label="TV name" detail="The name phones see when casting." value={s.tvName} onclick={() => editText('TV name', s.tvName, (v) => set({ tvName: v }))} />

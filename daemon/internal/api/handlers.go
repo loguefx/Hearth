@@ -17,6 +17,7 @@ import (
 	"hearth/internal/config"
 	"hearth/internal/input"
 	"hearth/internal/media"
+	"hearth/internal/network"
 	"hearth/internal/player"
 	"hearth/internal/sysinfo"
 	"hearth/internal/watch"
@@ -940,4 +941,31 @@ func (s *Server) updateInstall(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	writeJSON(w, s.Updater.Status())
+}
+
+// --- wi-fi ------------------------------------------------------------------------
+
+func (s *Server) wifiList(w http.ResponseWriter, r *http.Request) {
+	st := network.GetStatus(r.Context())
+	resp := map[string]any{"status": st, "networks": []network.Network{}}
+	if st.Available && r.URL.Query().Get("scan") != "0" {
+		if list, err := network.Scan(r.Context()); err == nil {
+			resp["networks"] = list
+		} else {
+			resp["error"] = err.Error()
+		}
+	}
+	writeJSON(w, resp)
+}
+
+func (s *Server) wifiConnect(w http.ResponseWriter, r *http.Request) {
+	var req struct{ SSID, Password string }
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if err := network.Connect(r.Context(), req.SSID, req.Password); err != nil {
+		jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, network.GetStatus(r.Context()))
 }

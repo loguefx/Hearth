@@ -4,6 +4,7 @@
   import { attempt, loadCatalog, loadState, saveSettings, ui } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
   import Keyboard from './Keyboard.svelte';
+  import Wifi from './Wifi.svelte';
 
   let step = $state(0);
   let sys = $state<SystemInfo | null>(null);
@@ -68,8 +69,9 @@
     {#if sys?.addresses?.length}
       <p class="ok"><Icon name="check" size="2rem" /> Connected · {sys.addresses[0]}</p>
     {:else if sys}
-      <p class="lead dim">Not connected. Plug in an Ethernet cable, or continue and set up Wi-Fi later in Settings.</p>
-      <button class="opt focusable" data-nav data-nav-default onclick={next}>Continue</button>
+      <p class="lead dim">Pick your Wi-Fi network, or plug in an Ethernet cable.</p>
+      <div class="wifi"><Wifi onconnected={next} /></div>
+      <button class="opt focusable skip" data-nav onclick={next}>Skip for now</button>
     {:else}
       <p class="lead dim">Checking…</p>
     {/if}
@@ -157,6 +159,18 @@
   .opt:focus {
     background: var(--text);
     color: var(--bg);
+  }
+.wifi {
+    width: 48rem;
+    max-height: 30rem;
+    overflow-y: auto;
+    scrollbar-width: none;
+    display: grid;
+    gap: 0.25rem;
+  }
+  .skip {
+    margin-top: 1rem;
+    font-size: 1.375rem;
   }
   .soon {
     font-size: 1rem;

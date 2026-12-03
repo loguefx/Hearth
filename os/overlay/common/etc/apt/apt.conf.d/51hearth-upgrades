@@ -1,0 +1,13 @@
+// Whole-system updates: kernel, Chromium, drivers and security fixes install
+// automatically from Debian (and Raspberry Pi on Pi devices). Hearth itself updates
+// separately through its own signed channel.
+Unattended-Upgrade::Origins-Pattern {
+  "origin=Debian,codename=${distro_codename},label=Debian";
+  "origin=Debian,codename=${distro_codename}-updates";
+  "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+  "origin=Raspberry Pi Foundation,codename=${distro_codename}";
+};
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "04:00";

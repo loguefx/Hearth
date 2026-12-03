@@ -76,6 +76,8 @@ func hwDecode(model string) []string {
 		return []string{"HEVC (H.265) up to 4K60"}
 	case strings.Contains(model, "Raspberry Pi 4"), strings.Contains(model, "Raspberry Pi 400"):
 		return []string{"H.264 up to 1080p", "HEVC (H.265) up to 4K60"}
+	case strings.Contains(model, "Raspberry Pi 3"), strings.Contains(model, "Raspberry Pi Zero 2"):
+		return []string{"H.264 up to 1080p"}
 	}
 	out, err := exec.Command("vainfo").CombinedOutput()
 	if err != nil {
@@ -99,10 +101,15 @@ func tier(in Info) (int, string) {
 	switch {
 	case strings.Contains(in.Model, "Raspberry Pi 4"), strings.Contains(in.Model, "Raspberry Pi 5"), strings.Contains(in.Model, "Raspberry Pi 400"):
 		return 2, "4K HEVC from Jellyfin, 1080p for everything else"
-	case strings.Contains(in.Model, "Raspberry Pi"):
-		return 1, "Unsupported model: 1080p, reduced animations"
+	case strings.Contains(in.Model, "Raspberry Pi 3"), strings.Contains(in.Model, "Raspberry Pi Zero 2"):
+		return 1, "1080p everywhere; one app kept in the background; lighter animations"
 	case in.Arch == "amd64" && in.Cores >= 4 && len(in.HWDecode) >= 3:
 		return 3, "Smooth 4K HDR, everything instant"
+	case in.MemoryMB > 0 && in.MemoryMB < 1800:
+		return 1, "1080p; one app kept in the background; lighter animations"
 	}
-	return 1, "1080p, reduced animations"
+	return 2, "1080p and 4K where the hardware can decode it"
 }
+
+// LowMemory is true on devices with about 1 GB of RAM (Pi 3 and similar).
+func (in Info) LowMemory() bool { return in.MemoryMB > 0 && in.MemoryMB < 1800 }
