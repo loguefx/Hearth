@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -582,6 +583,7 @@ func (s *Server) jfLogin(w http.ResponseWriter, r *http.Request) {
 	})
 	s.Bus.Publish("continue", nil)
 	s.Bus.Publish("apps", nil)
+	s.Bus.Publish("state", nil) // the TV screen re-reads Jellyfin's status
 	s.state(w, r)
 }
 
@@ -591,15 +593,19 @@ func (s *Server) jfLogout(w http.ResponseWriter, r *http.Request) {
 	s.jfCache, s.jfAt = nil, time.Time{}
 	s.jfMu.Unlock()
 	s.Bus.Publish("continue", nil)
+	s.Bus.Publish("state", nil)
 	s.state(w, r)
 }
 
 func (s *Server) jfPlay(w http.ResponseWriter, r *http.Request) {
-	var req idReq
+	var req struct {
+		ID      string `json:"id"`
+		Restart bool   `json:"restart"`
+	}
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if err := s.playJellyfin(req.ID, false); err != nil {
+	if err := s.playJellyfin(req.ID, req.Restart); err != nil {
 		jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -615,7 +621,8 @@ func (s *Server) jfImage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.Jellyfin.ProxyImage(w, r, id, typ, q.Get("tag"))
+	width, _ := strconv.Atoi(q.Get("w"))
+	s.Jellyfin.ProxyImage(w, r, id, typ, q.Get("tag"), width)
 }
 
 // --- search -----------------------------------------------------------------------

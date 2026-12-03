@@ -4,6 +4,9 @@
   import { goBack, ui } from '../lib/store.svelte';
   import AppPage from './AppPage.svelte';
   import Files from './Files.svelte';
+  import Jellyfin from './Jellyfin.svelte';
+  import JfItem from './JfItem.svelte';
+  import JfLibrary from './JfLibrary.svelte';
   import Home from './Home.svelte';
   import Overlays from './Overlays.svelte';
   import Search from './Search.svelte';
@@ -47,6 +50,12 @@
           <Search />
         {:else if ui.view.name === 'files'}
           <Files path={ui.view.path} />
+        {:else if ui.view.name === 'jellyfin'}
+          <Jellyfin />
+        {:else if ui.view.name === 'jf-library'}
+          <JfLibrary id={ui.view.id} title={ui.view.title} />
+        {:else if ui.view.name === 'jf-item'}
+          <JfItem id={ui.view.id} />
         {/if}
       </div>
     {/key}

@@ -153,6 +153,11 @@ func (l *Launcher) browserArgs(app catalog.App, url string) []string {
 	if app.UserAgent != "" {
 		args = append(args, "--user-agent="+app.UserAgent)
 	}
+	// Websites made for a mouse (Netflix, Hulu, …): the remote's arrows move between links
+	// and buttons, OK clicks. Leanback apps (YouTube's TV interface) handle arrows themselves.
+	if app.Kind == "web" {
+		args = append(args, "--enable-spatial-navigation")
+	}
 	if l.Mode == "sway" {
 		args = append(args, "--kiosk", "--ozone-platform=wayland")
 	}

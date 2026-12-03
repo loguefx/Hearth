@@ -1,5 +1,6 @@
 // Global UI state, view routing and the live event stream from hearthd.
 import { api, ApiError, type AppInfo, type State, type Tile, type UpdateStatus } from './api';
+import { connectJellyfin } from './jellyfin';
 import { action, focusInitial, setNavSound } from './nav';
 
 export type View =
@@ -9,7 +10,10 @@ export type View =
   | { name: 'sources' }
   | { name: 'settings'; section?: string }
   | { name: 'search' }
-  | { name: 'files'; path?: string };
+  | { name: 'files'; path?: string }
+  | { name: 'jellyfin' }
+  | { name: 'jf-library'; id: string; title: string }
+  | { name: 'jf-item'; id: string };
 
 export interface Toast {
   id: number;
@@ -48,6 +52,10 @@ export const ui = $state({
   prompt: null as TextPrompt | null,
   connected: true,
   update: null as UpdateStatus | null,
+  /** Bumped when native playback ends, so open pages can refresh progress. */
+  played: 0,
+  /** A screen with its own on-screen keyboard (Search) takes text typed on the phone. */
+  textTarget: null as ((text: string) => void) | null,
 });
 
 // --- navigation between views ---
@@ -149,9 +157,10 @@ export function applyLook() {
 /** Open an app tile. Built-in apps open their own views. */
 export async function openApp(app: AppInfo) {
   if (app.id === 'local-files') return go({ name: 'files' });
-  if (app.id === 'jellyfin' && !ui.state?.jellyfin.connected) {
-    toast('Connect Jellyfin first', 'Settings → Media → Jellyfin');
-    return go({ name: 'settings', section: 'media' });
+  if (app.id === 'jellyfin') {
+    // Jellyfin is browsed natively; the first time, sign in right here.
+    if (ui.state?.jellyfin.connected) return go({ name: 'jellyfin' });
+    return connectJellyfin(() => go({ name: 'jellyfin' }));
   }
   if (!app.available) return toast(`${app.name} isn't available yet`, app.note);
   await attempt(api.open(app.id), `Couldn't open ${app.name}`);
@@ -188,11 +197,23 @@ export function connectEvents() {
           el.dispatchEvent(new Event('input', { bubbles: true }));
         } else if (ui.prompt) {
           ui.prompt.value = ev.data;
+        } else if (ui.textTarget) {
+          ui.textTarget(ev.data);
         }
         break;
       }
       case 'continue':
         loadContinue();
+        break;
+      case 'state':
+        loadState();
+        break;
+      case 'played':
+        ui.played++;
+        loadContinue();
+        setTimeout(() => {
+          if (document.activeElement === document.body) focusInitial(ui.focusId);
+        }, 60);
         break;
       case 'apps':
       case 'catalog':

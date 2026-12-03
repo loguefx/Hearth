@@ -2,6 +2,8 @@
   import qrcode from 'qrcode-generator';
   import { api, type SystemInfo } from '../lib/api';
   import { focusInitial } from '../lib/nav';
+  import { connectJellyfin } from '../lib/jellyfin';
+  import { pickZone, tzName, type TZInfo } from '../lib/timezone';
   import { attempt, go, loadCatalog, loadContinue, loadState, saveSettings, toast, ui } from '../lib/store.svelte';
   import SettingRow from './SettingRow.svelte';
   import Wifi from './Wifi.svelte';
@@ -11,7 +13,7 @@
   let current = $state(section);
   let sys = $state<SystemInfo | null>(null);
   let devices = $state<{ id: string; name: string; lastSeen: string }[]>([]);
-  let tz = $state<{ zone: string; zones: string[]; canChange: boolean } | null>(null);
+  let tz = $state<TZInfo | null>(null);
 
   const sections = [
     { id: 'display', label: 'Display' },
@@ -52,83 +54,15 @@
     return saveSettings({ cec: patch });
   }
 
-  // "America/Argentina/Buenos_Aires" → region "America", place "Argentina · Buenos Aires"
-  const tzRegion = (z: string) => (z.includes('/') ? z.split('/')[0] : 'UTC');
-  const tzPlace = (z: string) => (z.includes('/') ? z.split('/').slice(1).join(' · ') : z).replaceAll('_', ' ');
-
-  // The everyday names, so most people don't scroll through ~150 places in "America".
-  const usCanada: [string, string][] = [
-    ['Eastern', 'America/New_York'],
-    ['Central', 'America/Chicago'],
-    ['Mountain', 'America/Denver'],
-    ['Mountain (Arizona)', 'America/Phoenix'],
-    ['Pacific', 'America/Los_Angeles'],
-    ['Alaska', 'America/Anchorage'],
-    ['Hawaii', 'Pacific/Honolulu'],
-    ['Atlantic', 'America/Halifax'],
-    ['Newfoundland', 'America/St_Johns'],
-  ];
-
   function pickTimezone() {
-    const t = tz;
-    if (!t) return;
-    const regions = [...new Set(t.zones.map(tzRegion))];
-    const common = usCanada.filter(([, z]) => t.zones.includes(z));
-    ui.menu = {
-      title: 'Time zone',
-      items: [
-        ...(common.length
-          ? [{
-              label: 'United States & Canada',
-              run: () => {
-                ui.menu = { title: 'United States & Canada', items: common.map(([name, z]) => ({ label: name, run: () => chooseTimezone(z) })) };
-              },
-            }]
-          : []),
-        ...regions.map((region) => ({
-        label: region,
-        run: () => {
-          const zones = t.zones.filter((z) => tzRegion(z) === region);
-          if (zones.length === 1) return chooseTimezone(zones[0]);
-          ui.menu = { title: region, items: zones.map((z) => ({ label: tzPlace(z), run: () => chooseTimezone(z) })) };
-        },
-      })),
-      ],
-    };
-  }
-
-  async function chooseTimezone(zone: string) {
-    if ((await attempt(api.setTimezone(zone), "Couldn't change the time zone")) && tz) tz = { ...tz, zone };
+    if (tz) pickZone(tz, (zone) => tz && (tz = { ...tz, zone }));
   }
 
   function editText(title: string, value: string, done: (v: string) => void, secret = false, hint?: string) {
     ui.prompt = { title, value, done, secret, hint };
   }
 
-  function connectJellyfin() {
-    let server = ui.state?.jellyfin.server || 'http://';
-    let user = '';
-    editText('Jellyfin server address', server, (v) => {
-      server = v;
-      editText('Jellyfin username', user, (u) => {
-        user = u;
-        editText(
-          'Jellyfin password',
-          '',
-          async (p) => {
-            const st = await attempt(api.jfLogin(server, user, p), "Couldn't sign in to Jellyfin");
-            if (st) {
-              ui.state = st;
-              toast('Jellyfin connected', `Signed in as ${st.jellyfin.user}`, '✓');
-              loadCatalog();
-              loadContinue();
-            }
-          },
-          true,
-        );
-      });
-    }, false, 'For example http://192.168.1.20:8096');
-  }
+
 
   async function cecDo(action: 'wake' | 'standby' | 'rescan') {
     const st = await attempt(api.cecAction(action), action === 'rescan' ? 'CEC rescan failed' : 'The TV did not respond');
@@ -193,11 +127,11 @@
         <SettingRow navId="first-display" label="Theme" value={s.theme === 'dark' ? 'Dark' : 'Light'} onclick={() => set({ theme: s.theme === 'dark' ? 'light' : 'dark' })} />
         <SettingRow label="Reduce motion" detail="Simple fades instead of zooms and slides. Turns on automatically on slower hardware." toggle={s.reduceMotion} onclick={() => set({ reduceMotion: !s.reduceMotion })} />
         <SettingRow label="Navigation sound" detail="A soft click when moving between items." toggle={s.navSound} onclick={() => set({ navSound: !s.navSound })} />
-        <SettingRow label="Resolution" value={ui.state.mode === 'sway' ? 'Auto' : 'Managed by your desktop'} detail="Resolution, frame-rate matching and HDR controls arrive with the device image (Milestone 2)." />
+        <SettingRow label="Resolution" value={ui.state.mode === 'sway' ? 'Auto' : 'Managed by your desktop'} detail={ui.state.mode === 'sway' ? 'Uses the best mode your TV offers.' : undefined} />
 
       {:else if current === 'sound'}
         <SettingRow navId="first-sound" label="Volume buttons control" value={s.cec.volumeViaTV ? 'TV / receiver (CEC)' : 'This device'} onclick={() => setCEC({ volumeViaTV: !s.cec.volumeViaTV })} />
-        <SettingRow label="Audio output, passthrough (Dolby/DTS)" detail="Arrives with the device image (Milestone 2)." />
+        <SettingRow label="Audio output" value="Automatic" detail="Sound goes to your TV or receiver over HDMI." />
 
       {:else if current === 'network'}
         <SettingRow navId="first-network" label="Addresses" value={sys?.addresses?.join(', ') || '…'} onclick={() => api.system().then((v) => (sys = v))} />
@@ -212,7 +146,7 @@
         <SettingRow label="DLNA / UPnP" detail="From most Android apps and media servers." toggle={s.casting.dlna} onclick={() => set({ casting: { dlna: !s.casting.dlna } })} />
         <SettingRow label="Jellyfin “Play on”" toggle={s.casting.jellyfin} onclick={() => set({ casting: { jellyfin: !s.casting.jellyfin } })} />
         <SettingRow label="Guests (unpaired devices)" value={guestLabels[s.casting.guests]} onclick={() => set({ casting: { guests: nextGuest[s.casting.guests] } })} />
-        <p class="note dim">Cast receivers ship in Milestone 3. These switches are saved now and take effect then.</p>
+        <p class="note dim">Casting from phone apps comes in a later update; these choices are kept for then. Today you can send links and videos from the Hearth phone remote.</p>
 
       {:else if current === 'cec'}
         <div class="status" class:ok={cec?.available}>
@@ -249,13 +183,13 @@
         {#each devices as d}
           <SettingRow label={d.name} detail={'Paired phone · last used ' + new Date(d.lastSeen).toLocaleDateString()} value="Remove" onclick={async () => { await api.removeDevice(d.id); devices = await api.devices(); }} />
         {/each}
-        <SettingRow label="Bluetooth remotes and gamepads" detail="Pairing arrives with the device image (Milestone 2)." />
+        <SettingRow label="Bluetooth remotes and gamepads" detail="Pairing comes in a later update. USB and 2.4 GHz remotes work now." />
 
       {:else if current === 'media'}
         {#if ui.state.jellyfin.connected}
-          <SettingRow navId="first-media" label="Jellyfin" detail={`${ui.state.jellyfin.user} on ${ui.state.jellyfin.server}`} value="Sign out" onclick={async () => { const st = await attempt(api.jfLogout()); if (st) ui.state = st; loadContinue(); }} />
+          <SettingRow navId="first-media" label="Jellyfin" detail={`${ui.state.jellyfin.user} on ${ui.state.jellyfin.server}`} value="Signed in" onclick={() => (ui.menu = { title: 'Jellyfin', items: [{ label: 'Sign out of Jellyfin', danger: true, run: async () => { const st = await attempt(api.jfLogout()); if (st) ui.state = st; loadContinue(); } }, { label: 'Cancel', run: () => {} }] })} />
         {:else}
-          <SettingRow navId="first-media" label="Connect Jellyfin" detail="Continue watching, search and native full-quality playback from your server." onclick={connectJellyfin} />
+          <SettingRow navId="first-media" label="Connect Jellyfin" detail="Continue watching, search and native full-quality playback from your server." onclick={() => connectJellyfin()} />
         {/if}
         <SettingRow label="Media folders" detail={s.mediaDirs.join(' · ') + ' · plus USB drives'} />
         <SettingRow label="Player" value={ui.state.mpv ? 'mpv (hardware decoding)' : 'mpv not installed'} />
@@ -300,13 +234,13 @@
         {#if upd && (!upd.canInstall || upd.error)}
           <p class="note dim">{upd.error ? 'Last attempt: ' + upd.error : ''} {upd.reason ?? ''}</p>
         {/if}
-        <SettingRow label="Whole-system updates" detail="Kernel, browser and drivers update the same way once the USB image ships (Milestone 2): no re-flashing the stick." />
+        <SettingRow label="System updates" value={ui.state.mode === 'sway' ? 'Automatic' : 'Managed by your PC'} detail="The browser, drivers and security fixes update on their own, overnight." />
 
       {:else if current === 'system'}
         <SettingRow
           navId="first-system"
           label="Time zone"
-          value={tz ? tzPlace(tz.zone) : '…'}
+          value={tz ? tzName(tz.zone) : '…'}
           detail={tz && !tz.canChange ? 'Follows your PC in dev mode.' : 'Set automatically when you pair a phone.'}
           disabled={!tz?.canChange}
           onclick={pickTimezone}

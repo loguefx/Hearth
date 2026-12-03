@@ -11,7 +11,7 @@ store, casting, HDMI-CEC and over-the-air updates.
 | **1 · Software** | TV interface, app store, Continue watching, phone remote, HDMI-CEC, Jellyfin + local playback, OTA app updates | **Built, runs in dev mode on a PC** |
 | 2 · Device images | Bootable USB/SD images: any x86_64 PC (BIOS/UEFI/Secure Boot) and Raspberry Pi 3/4/5; Wi-Fi setup; automatic OS updates | **Both images build. PC image verified in a VM (BIOS, UEFI, Secure Boot); Pi image boots to Hearth in emulation, needs a real Pi for the screen.** Display/sound/Bluetooth settings still to do |
 | 3 · Casting | YouTube cast, AirPlay, DLNA/UPnP, Jellyfin "Play on" receivers | Planned |
-| 4 · Polish | Native Jellyfin browsing, custom player overlay, layer-shell quick panel over apps | Planned |
+| 4 · Polish | ~~Native Jellyfin browsing~~ (done), custom player overlay, layer-shell quick panel over apps | Planned |
 
 ## Make a bootable stick
 
@@ -70,6 +70,7 @@ docs/                   design docs
 | [docs/ui/04-player-and-cast.md](docs/ui/04-player-and-cast.md) | Player, casting, quick panel |
 | [docs/ui/05-settings-and-setup.md](docs/ui/05-settings-and-setup.md) | First-boot setup and settings (incl. HDMI-CEC, Updates) |
 | [docs/ui/06-phone-remote.md](docs/ui/06-phone-remote.md) | Phone remote |
+| [docs/ui/07-jellyfin.md](docs/ui/07-jellyfin.md) | Jellyfin sign-in, library and item pages |
 
 ## Known limits
 
@@ -77,5 +78,8 @@ docs/                   design docs
   (about 720p for Netflix, SD for Prime Video). Jellyfin, Plex, local files and YouTube aren't.
 - Chromecast casting from Netflix-style phone apps is not possible. YouTube, AirPlay, DLNA
   and Jellyfin casting are (Milestone 3).
+- Web services are their normal websites. The remote's arrows move between links and buttons
+  (Chromium spatial navigation) and the phone remote types into text boxes; it works, but it
+  isn't as smooth as a native TV app.
 - Continue watching for web apps reads the service's page while you watch. If a service
   redesigns its player, its tiles fall back to opening the show page until we update the adapter.

@@ -122,9 +122,11 @@ func run(log *slog.Logger, dev bool, listen, dataDir, mode, uiDir string, shell 
 	}
 	play := player.New(log, runDir, mode == "sway")
 	play.Before = launch.ShowPlayer
+	// After playback, show the TV interface again where it was (the movie or show page
+	// you played from), and let it refresh progress.
 	play.After = func() {
 		_ = launch.Home()
-		bus.Publish("home", nil)
+		bus.Publish("played", nil)
 	}
 
 	var kbd *input.Keyboard

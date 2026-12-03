@@ -1,47 +1,68 @@
 <script lang="ts">
-  import { api, type SystemInfo } from '../lib/api';
+  // First-boot setup: four quick screens (network, name, time zone, apps).
+  import { api, type SystemInfo, type WifiStatus } from '../lib/api';
   import { focusInitial } from '../lib/nav';
   import { attempt, loadCatalog, loadState, saveSettings, ui } from '../lib/store.svelte';
+  import { pickZone, setZone, timeIn, usCanada, type TZInfo } from '../lib/timezone';
   import Icon from './Icon.svelte';
   import Keyboard from './Keyboard.svelte';
   import Wifi from './Wifi.svelte';
 
+  const STEPS = 4;
   let step = $state(0);
   let sys = $state<SystemInfo | null>(null);
+  let net = $state<WifiStatus | null>(null);
+  let tz = $state<TZInfo | null>(null);
   let name = $state(ui.state?.settings.tvName ?? 'Living Room');
   let typing = $state(false);
   let picked = $state<string[]>(['jellyfin', 'youtube', 'local-files']);
+  let now = $state(new Date());
 
-  const languages = [
-    { id: 'en-US', label: 'English (US)' },
-    { id: 'en-GB', label: 'English (UK)' },
-    { id: 'es', label: 'Español' },
-    { id: 'fr', label: 'Français' },
-    { id: 'de', label: 'Deutsch' },
-  ];
   const names = ['Living Room', 'Bedroom', 'Basement', 'Office', 'Kitchen'];
   const pickable = $derived(ui.apps.filter((a) => a.available));
+  const online = $derived(!!sys?.addresses?.length);
+  // The common zones, plus the current one if it's somewhere else (e.g. set by a phone).
+  const zoneChoices = $derived.by(() => {
+    const list = usCanada.slice(0, 7);
+    if (tz && tz.zone.includes('/') && !tz.zone.startsWith('Etc/') && !list.some(([, z]) => z === tz!.zone)) list.unshift([tz.zone.split('/').pop()!.replaceAll('_', ' '), tz.zone]);
+    return list;
+  });
+
+  api.system().then((v) => (sys = v));
+  api.wifi(false).then((r) => (net = r.status)).catch(() => {});
+  api.timezone().then((v) => (tz = v)).catch(() => {});
 
   $effect(() => {
-    api.system().then((v) => (sys = v));
+    const t = setInterval(() => (now = new Date()), 15000);
+    return () => clearInterval(t);
   });
 
   function next() {
     step++;
     typing = false;
+    // The time zone follows the PC in dev mode: nothing to ask.
+    if (step === 2 && tz && !tz.canChange) step++;
     setTimeout(() => focusInitial(), 30);
   }
 
   $effect(() => {
-    // Skip the network step when we're already online.
-    if (step === 1 && sys?.addresses?.length) {
-      const t = setTimeout(next, 1400);
+    // Already online (Ethernet, or Wi-Fi set up before): say so briefly and move on.
+    if (step === 0 && online) {
+      const t = setTimeout(next, 1600);
       return () => clearTimeout(t);
     }
   });
 
+  async function chooseZone(z: string) {
+    if (tz?.zone === z || (await setZone(z))) next();
+  }
+
+  function otherZone() {
+    if (tz) pickZone(tz, () => next(), false);
+  }
+
   async function finish() {
-    await saveSettings({ tvName: name, installed: picked, setupDone: true });
+    await saveSettings({ tvName: name.trim() || 'Hearth', installed: picked, setupDone: true });
     await attempt(Promise.all([loadState(), loadCatalog()]));
     setTimeout(() => focusInitial(), 50);
   }
@@ -54,30 +75,23 @@
 <div class="setup">
   <p class="brand">Hearth</p>
 
+  <section class="body">
   {#if step === 0}
-    <h1>Choose your language</h1>
-    <div class="col">
-      {#each languages as l, i}
-        <button class="opt focusable" data-nav data-nav-default={i === 0 ? '' : undefined} onclick={() => { saveSettings({ language: l.id }); next(); }}>
-          {l.label}
-          {#if i > 1}<span class="dim soon">translation coming</span>{/if}
-        </button>
-      {/each}
-    </div>
-  {:else if step === 1}
-    <h1>Network</h1>
-    {#if sys?.addresses?.length}
-      <p class="ok"><Icon name="check" size="2rem" /> Connected · {sys.addresses[0]}</p>
+    {#if online}
+      <h1>You're connected</h1>
+      <p class="ok"><Icon name="check" size="2rem" /> {net?.connected ? `Wi-Fi · ${net.connected}` : net?.ethernet ? 'Ethernet' : 'Online'}</p>
     {:else if sys}
+      <h1>Connect to the internet</h1>
       <p class="lead dim">Pick your Wi-Fi network, or plug in an Ethernet cable.</p>
-      <div class="wifi"><Wifi onconnected={next} /></div>
+      <div class="wifi"><Wifi onconnected={() => api.system().then((v) => (sys = v))} /></div>
       <button class="opt focusable skip" data-nav onclick={next}>Skip for now</button>
     {:else}
+      <h1>Connect to the internet</h1>
       <p class="lead dim">Checking…</p>
     {/if}
-  {:else if step === 2}
+  {:else if step === 1}
     <h1>Name this TV</h1>
-    <p class="lead dim">This is the name phones see when casting.</p>
+    <p class="lead dim">Phones see this name when they cast or pair.</p>
     {#if typing}
       <div class="field">{name}<span class="caret"></span></div>
       <Keyboard bind:value={name} onenter={next} />
@@ -89,6 +103,20 @@
         <button class="chip focusable" data-nav onclick={() => { typing = true; name = ''; setTimeout(() => focusInitial(), 30); }}>Type a name…</button>
       </div>
     {/if}
+  {:else if step === 2}
+    <h1>What time is it?</h1>
+    <p class="lead dim">Pick the time that matches your clock.</p>
+    <div class="times">
+      {#each zoneChoices as [label, z], i}
+        <button class="time focusable" data-nav data-nav-default={(tz?.zone === z || (i === 0 && !zoneChoices.some(([, x]) => x === tz?.zone))) ? '' : undefined} onclick={() => chooseZone(z)}>
+          <span class="clock">{timeIn(z, now)}</span>
+          <span class="zname">{label}</span>
+        </button>
+      {/each}
+      <button class="time focusable other" data-nav onclick={otherZone}>
+        <span class="zname">Somewhere else…</span>
+      </button>
+    </div>
   {:else}
     <h1>Pick your apps</h1>
     <p class="lead dim">You can change these any time from the Store.</p>
@@ -102,9 +130,10 @@
     </div>
     <button class="pill primary focusable done" data-nav data-nav-default onclick={finish}>Done · {picked.length} apps</button>
   {/if}
+  </section>
 
   <div class="dots">
-    {#each [0, 1, 2, 3] as i}<span class:cur={i === step}></span>{/each}
+    {#each Array(STEPS) as _, i}<span class:cur={i === step}></span>{/each}
   </div>
 </div>
 
@@ -120,8 +149,18 @@
     overflow-y: auto;
     scrollbar-width: none;
   }
+  .body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    /* Sit a little above the true middle: it reads as centred on a TV. */
+    padding-bottom: 6vh;
+  }
   .brand {
-    margin: 0 0 2rem;
+    margin: 0;
     font-size: 1.5rem;
     font-weight: 700;
     letter-spacing: 0.02em;
@@ -138,12 +177,6 @@
     margin: 0 0 2rem;
     text-align: center;
     max-width: 50rem;
-  }
-  .col {
-    display: grid;
-    gap: 0.5rem;
-    width: 32rem;
-    margin-top: 2rem;
   }
   .opt {
     display: flex;
@@ -172,8 +205,41 @@
     margin-top: 1rem;
     font-size: 1.375rem;
   }
-  .soon {
-    font-size: 1rem;
+  .times {
+    display: grid;
+    grid-template-columns: repeat(2, 26rem);
+    gap: 1rem;
+  }
+  .time {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1.25rem 1.75rem;
+    border-radius: var(--radius);
+    background: var(--surface);
+    text-align: left;
+  }
+  .time:focus {
+    background: var(--text);
+    color: var(--bg);
+  }
+  .clock {
+    font-size: 2rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .zname {
+    font-size: 1.375rem;
+    font-weight: 500;
+    opacity: 0.75;
+  }
+  .other {
+    justify-content: center;
+    align-items: center;
+  }
+  .other .zname {
+    opacity: 1;
   }
   .ok {
     display: flex;
@@ -181,7 +247,7 @@
     gap: 0.75rem;
     font-size: 1.75rem;
     color: #3ddc84;
-    margin-top: 3rem;
+    margin: 0.5rem 0 0;
   }
   .chips {
     display: flex;
@@ -229,11 +295,20 @@
     color: var(--ink);
     display: grid;
     place-items: center;
-    opacity: 0.55;
-    border: 1px solid rgb(255 255 255 / 0.06);
+    border: 1px solid rgb(255 255 255 / 0.08);
   }
-  .pick.on {
-    opacity: 1;
+  /* Selected: an accent border drawn inside the tile (the focus ring stays outside). */
+  .pick::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    border: 0.1875rem solid transparent;
+    transition: border-color var(--dur) var(--ease);
+    pointer-events: none;
+  }
+  .pick.on::after {
+    border-color: var(--accent);
   }
   .nm {
     font-size: 1.5rem;
@@ -245,8 +320,9 @@
     right: 0.75rem;
     width: 2rem;
     height: 2rem;
-    border-radius: 0.5rem;
-    border: 0.15rem solid currentColor;
+    border-radius: 50%;
+    border: 0.15rem solid rgb(255 255 255 / 0.55);
+    background: rgb(0 0 0 / 0.25);
     display: grid;
     place-items: center;
   }
@@ -256,13 +332,13 @@
     color: var(--accent-ink);
   }
   .done {
-    margin-top: 2rem;
+    margin-top: 2.5rem;
+    font-size: 1.5rem;
+    padding: 1rem 3rem;
   }
   .dots {
-    margin-top: auto;
     display: flex;
     gap: 0.75rem;
-    padding-top: 2rem;
   }
   .dots span {
     width: 0.75rem;

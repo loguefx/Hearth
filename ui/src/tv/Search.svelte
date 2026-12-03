@@ -9,6 +9,12 @@
   let loading = $state(false);
   let seq = 0;
 
+  // Text typed on the phone remote lands in the search box.
+  $effect(() => {
+    ui.textTarget = (t) => (query = t);
+    return () => (ui.textTarget = null);
+  });
+
   $effect(() => {
     const q = query;
     const mine = ++seq;
@@ -33,7 +39,7 @@
       if (a?.installed || a?.builtin) return a && openApp(a);
       return go({ name: 'app', id: r.id });
     }
-    await attempt(api.jfPlay(r.id), "Couldn't play that");
+    go({ name: 'jf-item', id: r.id });
   }
 </script>
 

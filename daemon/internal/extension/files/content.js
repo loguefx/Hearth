@@ -6,6 +6,16 @@
 (() => {
   'use strict';
   const host = location.hostname.replace(/^www\./, '');
+
+  // Remote navigation on sites made for a mouse: Chromium's spatial navigation moves focus
+  // with the arrows; make sure the focused thing is clearly visible from the couch (many
+  // sites remove the focus outline). YouTube's TV interface draws its own.
+  if (host !== 'youtube.com') {
+    const css = document.createElement('style');
+    css.textContent = `:focus-visible, :focus { outline: 0.2rem solid #7aa2ff !important; outline-offset: 0.15rem !important; }
+      video:focus, video:focus-visible, [role="dialog"]:focus { outline: none !important; }`;
+    (document.head || document.documentElement).appendChild(css);
+  }
   const send = (msg) => { try { chrome.runtime.sendMessage(msg); } catch (_) {} };
   const text = (sel) => document.querySelector(sel)?.textContent?.trim() || '';
 

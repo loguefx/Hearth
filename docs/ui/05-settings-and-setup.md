@@ -1,49 +1,37 @@
 # First-Boot Setup & Settings
 
-## First boot (four screens, under 1 minute)
+## First boot (four screens, under a minute)
 
 ```
   1 ─────────────── 2 ─────────────── 3 ─────────────── 4
-  Language          Network           Name this TV      Pick apps
+  Network           Name this TV      What time is it?  Pick apps
 ```
 
-### 1 · Language
-```
-┌────────────────────────────────────────────────────────────────────────────────────┐
-│                                                                                    │
-│                                  Hearth                                         │
-│                                                                                    │
-│                         ╔══════════════════════════╗                               │
-│                         ║  English (US)            ║                               │
-│                         ╚══════════════════════════╝                               │
-│                           Español                                                  │
-│                           Français                                                 │
-│                           Deutsch                                                  │
-│                                                                                    │
-│                              ● ○ ○ ○                                               │
-└────────────────────────────────────────────────────────────────────────────────────┘
-```
+Content sits centred (a little above the middle), with "Hearth" above it and progress dots
+at the bottom. There is no language screen while English is the only translation.
 
-### 2 · Network
-- Ethernet is detected, so this step is skipped.
-- On Wi-Fi it shows a network list. Typing the password can be done on screen **or** by
-  scanning a QR code on your phone:
-```
-   Home 5G    🔒
-   ┌──────────────────────────┐      Easier: scan with your phone
-   │ ••••••••▌                │      ┌────────┐
-   └──────────────────────────┘      │ ▄▀▄ ▀▄ │
-   a b c d e f g …                   │ ▀▄ ▀▄▀ │
-                                     └────────┘
-```
+### 1 · Network
+- Already online (Ethernet, or Wi-Fi from before): "You're connected ✓ Ethernet" for a
+  moment, then it moves on by itself.
+- Otherwise a Wi-Fi list; the password is typed on screen or on the phone remote.
+  **Skip for now** is always there.
 
-### 3 · Name this TV
-`Living Room` (default suggestions: Living Room, Bedroom, Basement, Office). This is the
-name phones see when casting.
+### 2 · Name this TV
+Chips: Living Room, Bedroom, Basement, Office, Kitchen, **Type a name…**. Phones see this
+name when they cast or pair.
+
+### 3 · What time is it?
+Eight big buttons in a 2 × 4 grid: the current time in Eastern, Central, Mountain, Arizona,
+Pacific, Alaska and Hawaii, plus **Somewhere else…** (region → city). You pick the one that
+matches your clock; no need to know the zone's name. Skipped in dev mode. A TV still on UTC
+also takes the time zone of the first phone that pairs.
 
 ### 4 · Pick apps
-A grid of the popular apps with checkboxes. Jellyfin, YouTube and Local Files are pre-checked.
-**Done** lands on Home with them installed.
+A grid of every app in full brand colour. Jellyfin, YouTube and Local Files start selected;
+selected tiles get an accent border and a filled check. **Done · N apps** lands on Home.
+
+Signing in to services happens the first time you open them (Jellyfin: the TV finds servers
+on the network, then asks for a username and password), so setup stays short.
 
 ## Settings
 

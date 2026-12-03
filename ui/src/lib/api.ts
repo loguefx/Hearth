@@ -151,6 +151,41 @@ export interface WifiStatus {
   message?: string;
 }
 
+export interface JfCard {
+  id: string;
+  type: 'Movie' | 'Series' | 'Season' | 'Episode' | 'Video' | string;
+  title: string;
+  subtitle?: string;
+  overview?: string;
+  poster?: string;
+  wide?: string;
+  backdrop?: string;
+  progress?: number;
+  position?: number;
+  minutes?: number;
+  played?: boolean;
+  year?: number;
+  rating?: string;
+  season?: number;
+  episode?: number;
+  seriesId?: string;
+}
+
+export interface JfHome {
+  server: string;
+  resume: JfCard[];
+  nextUp: JfCard[];
+  libraries: { id: string; name: string; type: string; latest: JfCard[] }[];
+}
+
+export interface JfItem {
+  item: JfCard;
+  seasons?: JfCard[];
+  season?: string;
+  episodes?: JfCard[];
+  next?: JfCard;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -210,6 +245,13 @@ export const api = {
   pairStart: (name: string) => post<{ id: string }>('/api/pair/start', { name }),
   pairFinish: (id: string, code: string) =>
     post('/api/pair/finish', { id, code, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+  jfHome: () => get<JfHome>('/api/jellyfin/home'),
+  jfLibrary: (id: string, start = 0) =>
+    get<{ items: JfCard[]; total: number }>(`/api/jellyfin/library?id=${encodeURIComponent(id)}&start=${start}`),
+  jfItem: (id: string, season?: string) =>
+    get<JfItem>(`/api/jellyfin/item?id=${encodeURIComponent(id)}${season ? '&season=' + encodeURIComponent(season) : ''}`),
+  jfDiscover: () => get<{ name: string; address: string; id: string }[]>('/api/jellyfin/discover'),
+  jfPlayFrom: (id: string, restart: boolean) => post('/api/jellyfin/play', { id, restart }),
   timezone: () => get<{ zone: string; zones: string[]; canChange: boolean }>('/api/timezone'),
   setTimezone: (zone: string) => post('/api/timezone', { zone }),
 };

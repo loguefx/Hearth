@@ -44,6 +44,11 @@ type Item struct {
 	ParentThumbID     string            `json:"ParentThumbItemId"`
 	ParentThumbTag    string            `json:"ParentThumbImageTag"`
 	SeriesPrimaryTag  string            `json:"SeriesPrimaryImageTag"`
+	Overview          string            `json:"Overview"`
+	OfficialRating    string            `json:"OfficialRating"`
+	CommunityRating   float64           `json:"CommunityRating"`
+	ChildCount        int               `json:"ChildCount"`
+	SeasonID          string            `json:"SeasonId"`
 	UserData          struct {
 		PlaybackPositionTicks int64     `json:"PlaybackPositionTicks"`
 		LastPlayedDate        time.Time `json:"LastPlayedDate"`
@@ -107,14 +112,17 @@ func (c *Client) Login(ctx context.Context, server, user, pass string) error {
 	req.Header.Set("Authorization", c.authHeader(""))
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("can't reach server: %w", err)
+		return fmt.Errorf("can't reach %s. Check the address, and that Jellyfin is running and on this network", server)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 401 {
 		return fmt.Errorf("wrong username or password")
 	}
+	if resp.StatusCode == 404 {
+		return fmt.Errorf("%s doesn't look like a Jellyfin server", server)
+	}
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("server said HTTP %d", resp.StatusCode)
+		return fmt.Errorf("the server answered with an error (HTTP %d)", resp.StatusCode)
 	}
 	var r struct {
 		User        struct{ ID, Name string } `json:"User"`
@@ -171,6 +179,84 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 }
 
 const fields = "&Fields=ParentId&EnableImageTypes=Primary,Backdrop,Thumb&ImageTypeLimit=1"
+const detailFields = "&Fields=ParentId,Overview,ChildCount&EnableImageTypes=Primary,Backdrop,Thumb&ImageTypeLimit=1"
+
+func (c *Client) uid() string { return c.settings.Get().Jellyfin.UserID }
+
+// Library is one of the user's top-level folders (Movies, Shows, …).
+type Library struct {
+	ID             string `json:"Id"`
+	Name           string `json:"Name"`
+	CollectionType string `json:"CollectionType"`
+}
+
+// Libraries lists the user's video libraries.
+func (c *Client) Libraries(ctx context.Context) ([]Library, error) {
+	var r struct{ Items []Library }
+	if err := c.do(ctx, "GET", "/Users/"+c.uid()+"/Views", nil, &r); err != nil {
+		return nil, err
+	}
+	out := r.Items[:0]
+	for _, l := range r.Items {
+		switch l.CollectionType {
+		case "movies", "tvshows", "homevideos", "musicvideos", "":
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+
+// Latest returns recently added items in a library (shows grouped as series).
+func (c *Client) Latest(ctx context.Context, parentID string) ([]Item, error) {
+	var items []Item
+	err := c.do(ctx, "GET", "/Users/"+c.uid()+"/Items/Latest?Limit=16&ParentId="+url.QueryEscape(parentID)+fields, nil, &items)
+	return items, err
+}
+
+// NextUp returns the next episode to watch for each show in progress.
+func (c *Client) NextUp(ctx context.Context) ([]Item, error) {
+	var r struct{ Items []Item }
+	err := c.do(ctx, "GET", "/Shows/NextUp?Limit=16&UserId="+c.uid()+fields, nil, &r)
+	return r.Items, err
+}
+
+// Browse lists a library's movies and shows by name, a page at a time.
+func (c *Client) Browse(ctx context.Context, parentID string, start, limit int) ([]Item, int, error) {
+	var r struct {
+		Items            []Item
+		TotalRecordCount int
+	}
+	q := fmt.Sprintf("/Users/%s/Items?ParentId=%s&Recursive=true&IncludeItemTypes=Movie,Series,Video&SortBy=SortName&SortOrder=Ascending&StartIndex=%d&Limit=%d%s",
+		c.uid(), url.QueryEscape(parentID), start, limit, fields)
+	err := c.do(ctx, "GET", q, nil, &r)
+	return r.Items, r.TotalRecordCount, err
+}
+
+// Details is one item with its overview.
+func (c *Client) Details(ctx context.Context, id string) (Item, error) {
+	var r struct{ Items []Item }
+	if err := c.do(ctx, "GET", "/Users/"+c.uid()+"/Items?Ids="+url.QueryEscape(id)+detailFields, nil, &r); err != nil {
+		return Item{}, err
+	}
+	if len(r.Items) == 0 {
+		return Item{}, fmt.Errorf("not found on the server")
+	}
+	return r.Items[0], nil
+}
+
+// Seasons lists a show's seasons.
+func (c *Client) Seasons(ctx context.Context, seriesID string) ([]Item, error) {
+	var r struct{ Items []Item }
+	err := c.do(ctx, "GET", "/Shows/"+url.PathEscape(seriesID)+"/Seasons?UserId="+c.uid()+fields, nil, &r)
+	return r.Items, err
+}
+
+// Episodes lists the episodes of one season of a show.
+func (c *Client) Episodes(ctx context.Context, seriesID, seasonID string) ([]Item, error) {
+	var r struct{ Items []Item }
+	err := c.do(ctx, "GET", "/Shows/"+url.PathEscape(seriesID)+"/Episodes?UserId="+c.uid()+"&SeasonId="+url.QueryEscape(seasonID)+detailFields, nil, &r)
+	return r.Items, err
+}
 
 func (c *Client) Resume(ctx context.Context) ([]Item, error) {
 	var r struct{ Items []Item }
@@ -226,13 +312,16 @@ func (c *Client) Report(ctx context.Context, phase, id string, pos float64, paus
 }
 
 // ProxyImage streams an image from the server so the token never reaches the browser.
-func (c *Client) ProxyImage(w http.ResponseWriter, r *http.Request, id, typ, tag string) {
+func (c *Client) ProxyImage(w http.ResponseWriter, r *http.Request, id, typ, tag string, width int) {
 	j := c.settings.Get().Jellyfin
 	if j.Token == "" {
 		http.NotFound(w, r)
 		return
 	}
-	u := fmt.Sprintf("%s/Items/%s/Images/%s?maxWidth=1280&quality=85&tag=%s", j.Server, url.PathEscape(id), url.PathEscape(typ), url.QueryEscape(tag))
+	if width < 200 || width > 1920 {
+		width = 1280
+	}
+	u := fmt.Sprintf("%s/Items/%s/Images/%s?maxWidth=%d&quality=85&tag=%s", j.Server, url.PathEscape(id), url.PathEscape(typ), width, url.QueryEscape(tag))
 	req, _ := http.NewRequestWithContext(r.Context(), "GET", u, nil)
 	req.Header.Set("Authorization", c.authHeader(j.Token))
 	resp, err := c.http.Do(req)
