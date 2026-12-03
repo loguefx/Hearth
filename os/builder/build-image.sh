@@ -67,8 +67,10 @@ mmdebstrap --variant=minbase --arch="$ARCH" --components="$COMP" \
   "$SUITE" "$ROOT" "${SOURCES[@]}"
 
 log "Adding Hearth"
-cp -a "$SRC/os/overlay/common/." "$ROOT/"
-cp -a "$SRC/os/overlay/$TARGET/." "$ROOT/"
+# --no-preserve=ownership: the overlay must be owned by root on the device, not by
+# whoever owns the checkout (uid 1000 there is the unprivileged "hearth" user here).
+cp -a --no-preserve=ownership "$SRC/os/overlay/common/." "$ROOT/"
+cp -a --no-preserve=ownership "$SRC/os/overlay/$TARGET/." "$ROOT/"
 install -D -m 0755 "$SRC/build/hearthd-$ARCH" "$ROOT/opt/hearth/bin/hearthd"
 
 cat > "$ROOT/tmp/setup.sh" <<'SETUP'
@@ -118,7 +120,7 @@ else
   sfdisk -q "$IMG" <<PT
 label: dos
 start=4MiB, size=${BOOT_MB}MiB, type=c
-type=83
+start=$(( 4 + BOOT_MB ))MiB, type=83
 PT
 fi
 
@@ -135,6 +137,10 @@ mkdir -p /mnt/hearth
 mount "$ROOTP" /mnt/hearth
 echo "image ${SIZE_MB} MB, root partition planned ${ROOT_MB} MB:"
 lsblk -o NAME,SIZE,FSTYPE "$LOOP"; df -h /mnt/hearth | tail -1
+# Only Hearth's own data and its self-updating binary may belong to the hearth user.
+BAD=$(find "$ROOT" -xdev -uid 1000 -not -path "$ROOT/home/hearth*" -not -path "$ROOT/var/lib/hearth*" \
+  -not -path "$ROOT/opt/hearth*" -not -path "$ROOT/run/*" -not -path "$ROOT/tmp/*" | head -20)
+if [ -n "$BAD" ]; then echo "Files wrongly owned by the hearth user:"; echo "$BAD"; exit 1; fi
 rsync -aHAX --exclude='/boot/firmware/*' "$ROOT/" /mnt/hearth/
 
 if [ "$TARGET" = x86_64 ]; then
