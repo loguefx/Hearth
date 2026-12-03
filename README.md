@@ -1,0 +1,72 @@
+# Hearth
+
+A private, lean streaming OS for your TV. It boots from a USB stick or SD card on almost
+any hardware, opens straight into a clean 10-foot TV interface, and includes its own app
+store, casting, HDMI-CEC and over-the-air updates.
+
+## Status
+
+| Milestone | What | State |
+|---|---|---|
+| **1 · Software** | TV interface, app store, Continue watching, phone remote, HDMI-CEC, Jellyfin + local playback, OTA app updates | **Built, runs in dev mode on a PC** |
+| 2 · Device image | Bootable USB/SD images (x86_64 + Raspberry Pi), sway kiosk, Wi-Fi setup, A/B whole-system updates | Next |
+| 3 · Casting | YouTube cast, AirPlay, DLNA/UPnP, Jellyfin "Play on" receivers | Planned |
+| 4 · Polish | Native Jellyfin browsing, custom player overlay, layer-shell quick panel over apps | Planned |
+
+## Run it on your PC (dev mode)
+
+Requirements: Go 1.24+, Node 20+, `mpv` (for Jellyfin/local playback). Chromium is
+recommended for opening apps (Firefox works as a fallback without watch tracking).
+
+```sh
+make dev                 # builds everything, runs on http://127.0.0.1:7300
+```
+
+- Open **http://127.0.0.1:7300** in a browser (press F11 for full screen) and use the arrow keys,
+  Enter (hold for the long-press menu), Esc/Backspace for Back, Home for Home.
+- Phone remote: open **http://&lt;your-pc-ip&gt;:7300/remote** on your phone (pairing code shows on the TV).
+  In dev mode the daemon listens only where you tell it: `./build/hearthd -dev -listen :7300`.
+- UI hot reload: `cd ui && npm run dev` (proxies the API to the running daemon).
+
+## Layout
+
+```
+daemon/                 Go: hearthd (single static binary, UI embedded)
+  cmd/hearthd        entry point
+  cmd/hearth-release         update signing tool
+  internal/api          HTTP API, auth (shell cookie / extension key / paired phones)
+  internal/catalog      app store: built-in catalog + your own sources
+  internal/cec          HDMI-CEC via the kernel CEC framework (cec-ctl)
+  internal/input        virtual keyboard (uinput) + remote key reading (evdev)
+  internal/launcher     opens apps (Chromium app windows / native), sway workspaces
+  internal/player       mpv for native playback
+  internal/jellyfin     Jellyfin login, resume, search, progress reporting
+  internal/watch        on-device Continue-watching history
+  internal/extension    Companion browser extension (watch tracking + Back key)
+  internal/update       signed OTA updates with automatic rollback
+ui/                     Svelte 5 TV interface + phone remote
+os/                     device image files (systemd unit, rollback hook) — Milestone 2
+docs/                   design docs
+```
+
+## Docs
+
+| File | What's in it |
+|---|---|
+| [docs/hardware-and-boot.md](docs/hardware-and-boot.md) | USB boot, supported hardware, one image per architecture |
+| [docs/updates.md](docs/updates.md) | How over-the-air updates work and how to publish one |
+| [docs/ui/01-design-language.md](docs/ui/01-design-language.md) | Colors, type, spacing, focus, motion |
+| [docs/ui/02-home.md](docs/ui/02-home.md) | Home screen and Continue watching |
+| [docs/ui/03-store.md](docs/ui/03-store.md) | App store |
+| [docs/ui/04-player-and-cast.md](docs/ui/04-player-and-cast.md) | Player, casting, quick panel |
+| [docs/ui/05-settings-and-setup.md](docs/ui/05-settings-and-setup.md) | First-boot setup and settings (incl. HDMI-CEC, Updates) |
+| [docs/ui/06-phone-remote.md](docs/ui/06-phone-remote.md) | Phone remote |
+
+## Known limits
+
+- Netflix, Hulu, Max and Disney+ run as web apps with Widevine L3, so resolution is limited
+  (about 720p for Netflix, SD for Prime Video). Jellyfin, Plex, local files and YouTube aren't.
+- Chromecast casting from Netflix-style phone apps is not possible. YouTube, AirPlay, DLNA
+  and Jellyfin casting are (Milestone 3).
+- Continue watching for web apps reads the service's page while you watch. If a service
+  redesigns its player, its tiles fall back to opening the show page until we update the adapter.

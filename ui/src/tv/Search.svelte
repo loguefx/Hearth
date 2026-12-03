@@ -1,0 +1,180 @@
+<script lang="ts">
+  import { api, type SearchResult } from '../lib/api';
+  import { appById, attempt, go, openApp, ui } from '../lib/store.svelte';
+  import Icon from './Icon.svelte';
+  import Keyboard from './Keyboard.svelte';
+
+  let query = $state('');
+  let results = $state<SearchResult[]>([]);
+  let loading = $state(false);
+  let seq = 0;
+
+  $effect(() => {
+    const q = query;
+    const mine = ++seq;
+    if (!q.trim()) {
+      results = [];
+      return;
+    }
+    loading = true;
+    const t = setTimeout(async () => {
+      const r = await api.search(q).catch(() => []);
+      if (mine === seq) {
+        results = r;
+        loading = false;
+      }
+    }, 250);
+    return () => clearTimeout(t);
+  });
+
+  async function open(r: SearchResult) {
+    if (r.kind === 'app') {
+      const a = appById(r.id);
+      if (a?.installed || a?.builtin) return a && openApp(a);
+      return go({ name: 'app', id: r.id });
+    }
+    await attempt(api.jfPlay(r.id), "Couldn't play that");
+  }
+</script>
+
+<div class="page">
+  <div class="bar">
+    <Icon name="search" size="2rem" />
+    <span class="q">{query}<span class="caret"></span></span>
+    {#if !query}<span class="placeholder dim">Search apps{ui.state?.jellyfin.connected ? ' and your Jellyfin library' : ''}</span>{/if}
+  </div>
+
+  <div class="body">
+    <div class="left">
+      <Keyboard bind:value={query} />
+      <p class="hint dim"><Icon name="phone" size="1.25rem" /> Or type on your phone: <b>{ui.state?.remoteUrl ?? ''}</b></p>
+    </div>
+
+    <div class="results">
+      {#if query && !loading && results.length === 0}
+        <p class="dim empty">No results for “{query}”.</p>
+      {/if}
+      <div class="grid">
+        {#each results as r (r.kind + r.id)}
+          <button class="result focusable lift" data-nav data-nav-id={'res-' + r.id} onclick={() => open(r)}>
+            {#if r.artwork}
+              <img src={r.artwork} alt="" loading="lazy" />
+            {:else}
+              <span class="ph" style="--c: {r.color ?? 'var(--surface-raised)'}; --ink: {r.ink ?? 'var(--text)'}">{r.title}</span>
+            {/if}
+            <span class="t">{r.title}</span>
+            <span class="s dim">{r.subtitle}</span>
+          </button>
+        {/each}
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+  .page {
+    position: absolute;
+    inset: 0;
+    padding: var(--safe-y) var(--safe-x);
+    display: flex;
+    flex-direction: column;
+    gap: 2.5rem;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    height: 5rem;
+    padding: 0 1.75rem;
+    border-radius: var(--radius);
+    background: var(--surface);
+    font-size: 2.25rem;
+    font-weight: 500;
+  }
+  .caret {
+    display: inline-block;
+    width: 0.15rem;
+    height: 2.25rem;
+    background: var(--accent);
+    margin-left: 0.15rem;
+    vertical-align: middle;
+    animation: blink 1s steps(2) infinite;
+  }
+  @keyframes blink {
+    50% {
+      opacity: 0;
+    }
+  }
+  .placeholder {
+    font-size: 1.75rem;
+  }
+  .body {
+    flex: 1;
+    display: flex;
+    gap: 4rem;
+    min-height: 0;
+  }
+  .left {
+    flex: none;
+  }
+  .hint {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 2rem;
+    font-size: 1.25rem;
+  }
+  .hint b {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .results {
+    flex: 1;
+    overflow-y: auto;
+    scrollbar-width: none;
+    padding: 0.75rem;
+    margin: -0.75rem;
+  }
+  .empty {
+    font-size: 1.5rem;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, 12.5rem);
+    gap: 2rem 1.5rem;
+  }
+  .result {
+    display: grid;
+    gap: 0.5rem;
+    text-align: left;
+    border-radius: var(--radius);
+  }
+  img,
+  .ph {
+    width: 12.5rem;
+    height: 18.75rem;
+    border-radius: var(--radius);
+    object-fit: cover;
+    background: var(--surface);
+  }
+  .ph {
+    display: grid;
+    place-items: center;
+    padding: 1rem;
+    text-align: center;
+    background: var(--c);
+    color: var(--ink);
+    font-size: 1.5rem;
+    font-weight: 800;
+  }
+  .t {
+    font-size: 1.25rem;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .s {
+    font-size: 1.0625rem;
+  }
+</style>

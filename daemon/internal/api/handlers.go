@@ -1,0 +1,943 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"hearth/internal/catalog"
+	"hearth/internal/config"
+	"hearth/internal/input"
+	"hearth/internal/media"
+	"hearth/internal/player"
+	"hearth/internal/sysinfo"
+	"hearth/internal/watch"
+)
+
+// --- state & settings ------------------------------------------------------------
+
+func publicSettings(st config.Settings) config.Settings {
+	st.Jellyfin.Token = ""
+	return st
+}
+
+func (s *Server) state(w http.ResponseWriter, r *http.Request) {
+	st := s.Settings.Get()
+	browser, chromium := s.Launcher.BrowserInfo()
+	writeJSON(w, map[string]any{
+		"version":   s.Version,
+		"dev":       s.Dev,
+		"mode":      s.Launcher.Mode,
+		"settings":  publicSettings(st),
+		"jellyfin":  map[string]any{"connected": s.Jellyfin.Connected(), "server": st.Jellyfin.Server, "user": st.Jellyfin.UserName},
+		"cec":       s.CEC.Status(),
+		"browser":   map[string]any{"name": browser, "chromium": chromium},
+		"mpv":       player.Available(),
+		"remoteUrl": s.remoteURL(),
+		"running":   s.Launcher.Running(),
+	})
+}
+
+func (s *Server) remoteURL() string {
+	info := sysinfo.Get()
+	port := ""
+	if s.Port != "80" {
+		port = ":" + s.Port
+	}
+	if len(info.Addresses) > 0 {
+		return "http://" + info.Addresses[0] + port + "/remote"
+	}
+	return "http://" + info.Hostname + ".local" + port + "/remote"
+}
+
+func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
+	var patch json.RawMessage
+	if !readJSON(w, r, &patch) {
+		return
+	}
+	before := s.Settings.Get()
+	st, err := s.Settings.Update(func(st *config.Settings) error {
+		jf := st.Jellyfin
+		if err := json.Unmarshal(patch, st); err != nil {
+			return err
+		}
+		st.Jellyfin = jf // only changed through login/logout
+		st.TVName = strings.TrimSpace(st.TVName)
+		if st.TVName == "" {
+			st.TVName = "Hearth"
+		}
+		if st.Theme != "light" {
+			st.Theme = "dark"
+		}
+		if !slices.Contains([]string{"ask", "allow", "block"}, st.Casting.Guests) {
+			st.Casting.Guests = "ask"
+		}
+		if st.Updates.Channel != "beta" {
+			st.Updates.Channel = "stable"
+		}
+		if f := strings.TrimSpace(st.Updates.Feed); f != "" && !strings.HasPrefix(f, "https://") && !strings.HasPrefix(f, "http://") {
+			return fmt.Errorf("update feed must be an http(s) URL")
+		}
+		if st.MaxRunningApps < 1 || st.MaxRunningApps > 6 {
+			st.MaxRunningApps = 2
+		}
+		return nil
+	})
+	if err != nil {
+		jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if before.TVName != st.TVName || before.CEC != st.CEC {
+		go s.ApplyCEC()
+	}
+	if !slices.Equal(before.Sources, st.Sources) {
+		go func() {
+			s.Catalog.Refresh(s.Ctx, st.Sources)
+			s.Bus.Publish("catalog", nil)
+		}()
+	}
+	if !st.HistoryEnabled && before.HistoryEnabled {
+		s.Watch.Clear("")
+	}
+	s.Bus.Publish("settings", publicSettings(st))
+	writeJSON(w, publicSettings(st))
+}
+
+// ApplyCEC (re)starts CEC according to settings.
+func (s *Server) ApplyCEC() {
+	st := s.Settings.Get()
+	if !st.CEC.Enabled {
+		s.CEC.Stop()
+		return
+	}
+	s.CEC.Start(s.Ctx, st.CEC.Device, st.TVName)
+	s.Bus.Publish("cec", s.CEC.Status())
+}
+
+// --- catalog & apps ----------------------------------------------------------------
+
+type appView struct {
+	catalog.App
+	Installed bool   `json:"installed"`
+	Available bool   `json:"available"`
+	Note      string `json:"note,omitempty"`
+}
+
+func (s *Server) view(a catalog.App, st config.Settings) appView {
+	v := appView{App: a, Installed: slices.Contains(st.Installed, a.ID), Available: true}
+	if len(a.Command) > 0 {
+		if _, err := exec.LookPath(a.Command[0]); err != nil {
+			v.Available, v.Note = false, a.Command[0]+" is not included in this build yet"
+		}
+	}
+	return v
+}
+
+func (s *Server) catalogList(w http.ResponseWriter, r *http.Request) {
+	st := s.Settings.Get()
+	all := s.Catalog.All()
+	apps := make([]appView, 0, len(all))
+	for _, a := range all {
+		apps = append(apps, s.view(a, st))
+	}
+	// Installed apps in the user's order, for the Home row.
+	var installed []appView
+	for _, id := range st.Installed {
+		if a, ok := s.Catalog.Get(id); ok && !slices.Contains(st.Hidden, id) {
+			installed = append(installed, s.view(a, st))
+		}
+	}
+	writeJSON(w, map[string]any{"apps": apps, "installed": installed, "sourceErrors": s.Catalog.Errors()})
+}
+
+func (s *Server) catalogRefresh(w http.ResponseWriter, r *http.Request) {
+	s.Catalog.Refresh(r.Context(), s.Settings.Get().Sources)
+	s.catalogList(w, r)
+}
+
+type idReq struct {
+	ID string `json:"id"`
+}
+
+func (s *Server) appInstall(w http.ResponseWriter, r *http.Request) {
+	var req idReq
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if _, ok := s.Catalog.Get(req.ID); !ok {
+		jsonErr(w, http.StatusNotFound, "unknown app")
+		return
+	}
+	_, _ = s.Settings.Update(func(st *config.Settings) error {
+		if !slices.Contains(st.Installed, req.ID) {
+			st.Installed = append(st.Installed, req.ID)
+		}
+		st.Hidden = slices.DeleteFunc(st.Hidden, func(x string) bool { return x == req.ID })
+		return nil
+	})
+	s.Bus.Publish("apps", nil)
+	ok(w)
+}
+
+func (s *Server) appUninstall(w http.ResponseWriter, r *http.Request) {
+	var req idReq
+	if !readJSON(w, r, &req) {
+		return
+	}
+	_, _ = s.Settings.Update(func(st *config.Settings) error {
+		st.Installed = slices.DeleteFunc(st.Installed, func(x string) bool { return x == req.ID })
+		return nil
+	})
+	s.Launcher.Close(req.ID)
+	s.Bus.Publish("apps", nil)
+	ok(w)
+}
+
+func (s *Server) appOrder(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	_, _ = s.Settings.Update(func(st *config.Settings) error {
+		var next []string
+		for _, id := range req.IDs {
+			if slices.Contains(st.Installed, id) && !slices.Contains(next, id) {
+				next = append(next, id)
+			}
+		}
+		for _, id := range st.Installed { // keep anything the client didn't mention
+			if !slices.Contains(next, id) {
+				next = append(next, id)
+			}
+		}
+		st.Installed = next
+		return nil
+	})
+	s.Bus.Publish("apps", nil)
+	ok(w)
+}
+
+// resolveApp turns built-in apps into something launchable.
+func (s *Server) resolveApp(id string) (catalog.App, error) {
+	a, found := s.Catalog.Get(id)
+	if !found {
+		return a, fmt.Errorf("unknown app")
+	}
+	if id == "jellyfin" {
+		st := s.Settings.Get()
+		if !s.Jellyfin.Connected() {
+			return a, fmt.Errorf("needs-login")
+		}
+		a.Kind, a.URL, a.Hosts = "web", st.Jellyfin.Server+"/web/", []string{hostOf(st.Jellyfin.Server)}
+	}
+	if a.Builtin && a.URL == "" {
+		return a, fmt.Errorf("built-in view")
+	}
+	return a, nil
+}
+
+func (s *Server) appOpen(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID  string `json:"id"`
+		URL string `json:"url"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	a, err := s.resolveApp(req.ID)
+	if err != nil {
+		jsonErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	if req.URL != "" && !sameService(a, req.URL) {
+		jsonErr(w, http.StatusBadRequest, "link does not belong to "+a.Name)
+		return
+	}
+	if err := s.Launcher.Open(a, req.URL); err != nil {
+		jsonErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.wakeTV()
+	ok(w)
+}
+
+// sameService guards the rule "a tile always opens the service you watched it on".
+func sameService(a catalog.App, link string) bool {
+	h := hostOf(link)
+	if h == hostOf(a.URL) {
+		return true
+	}
+	for _, x := range a.Hosts {
+		if h == x || strings.HasSuffix(h, "."+x) {
+			return true
+		}
+	}
+	return false
+}
+
+func hostOf(u string) string {
+	p, err := url.Parse(u)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(p.Hostname())
+}
+
+func (s *Server) wakeTV() {
+	st := s.Settings.Get()
+	if st.CEC.Enabled && st.CEC.PowerOnTV {
+		go func() { _ = s.CEC.WakeTV(st.CEC.SwitchInput) }()
+	}
+}
+
+// --- continue watching ------------------------------------------------------------
+
+type tile struct {
+	watch.Entry
+	AppName string `json:"appName"`
+	Color   string `json:"color"`
+	Ink     string `json:"ink"`
+}
+
+func (s *Server) jellyfinResume(ctx context.Context) []watch.Entry {
+	if !s.Jellyfin.Connected() {
+		return nil
+	}
+	s.jfMu.Lock()
+	defer s.jfMu.Unlock()
+	if time.Since(s.jfAt) < 20*time.Second {
+		return s.jfCache
+	}
+	items, err := s.Jellyfin.Resume(ctx)
+	if err != nil {
+		s.Log.Warn("jellyfin resume", "err", err)
+		return s.jfCache
+	}
+	var out []watch.Entry
+	for _, it := range items {
+		e := watch.Entry{
+			ID: "jf-" + it.ID, AppID: "jellyfin", Title: it.Name, Position: it.Position(), Duration: it.Duration(),
+			Exact: true, Source: "jellyfin", ItemID: it.ID, UpdatedAt: it.UserData.LastPlayedDate,
+		}
+		if it.SeriesName != "" {
+			e.Title = it.SeriesName
+			e.Subtitle = fmt.Sprintf("S%d · E%d · %s", it.SeasonNumber, it.EpisodeNumber, it.Name)
+		} else if it.ProductionYear > 0 {
+			e.Subtitle = fmt.Sprint(it.ProductionYear)
+		}
+		if id, typ, tag := it.Backdrop(); id != "" {
+			e.Artwork = "/api/jellyfin/image?" + url.Values{"id": {id}, "type": {typ}, "tag": {tag}}.Encode()
+		}
+		out = append(out, e)
+	}
+	s.jfCache, s.jfAt = out, time.Now()
+	return out
+}
+
+func (s *Server) continueList(w http.ResponseWriter, r *http.Request) {
+	st := s.Settings.Get()
+	entries := s.jellyfinResume(r.Context())
+	if st.HistoryEnabled {
+		for _, e := range s.Watch.List() {
+			if !slices.Contains(st.HistoryOff, e.AppID) {
+				entries = append(entries, e)
+			}
+		}
+	}
+	slices.SortStableFunc(entries, func(a, b watch.Entry) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
+	out := make([]tile, 0, len(entries))
+	for _, e := range entries {
+		t := tile{Entry: e}
+		if a, ok := s.Catalog.Get(e.AppID); ok {
+			t.AppName, t.Color, t.Ink = a.Name, a.Color, a.Ink
+		}
+		out = append(out, t)
+	}
+	writeJSON(w, out)
+}
+
+func (s *Server) findEntry(id string) (watch.Entry, bool) {
+	if e, ok := s.Watch.Get(id); ok {
+		return e, true
+	}
+	for _, e := range s.jellyfinResume(context.Background()) {
+		if e.ID == id {
+			return e, true
+		}
+	}
+	return watch.Entry{}, false
+}
+
+func (s *Server) continueOpen(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID   string `json:"id"`
+		Mode string `json:"mode"` // resume | restart | show
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	e, found := s.findEntry(req.ID)
+	if !found {
+		jsonErr(w, http.StatusNotFound, "no longer in Continue watching")
+		return
+	}
+	var err error
+	switch e.Source {
+	case "jellyfin":
+		if req.Mode == "show" {
+			err = s.openApp("jellyfin", "")
+		} else {
+			err = s.playJellyfin(e.ItemID, req.Mode == "restart")
+		}
+	case "local":
+		start := e.Position
+		if req.Mode == "restart" {
+			start = 0
+		}
+		err = s.playLocal(e.URL, start)
+	default:
+		link := e.URL
+		if req.Mode == "show" || !e.Exact {
+			link = e.ShowURL // empty = the app's own home page
+		}
+		err = s.openApp(e.AppID, link)
+	}
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(w)
+}
+
+func (s *Server) openApp(id, link string) error {
+	a, err := s.resolveApp(id)
+	if err != nil {
+		return err
+	}
+	if link != "" && !sameService(a, link) {
+		link = ""
+	}
+	s.wakeTV()
+	return s.Launcher.Open(a, link)
+}
+
+func (s *Server) continueRemove(w http.ResponseWriter, r *http.Request) {
+	var req idReq
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if strings.HasPrefix(req.ID, "jf-") {
+		jsonErr(w, http.StatusBadRequest, "remove Jellyfin items from Jellyfin (mark as watched)")
+		return
+	}
+	s.Watch.Remove(req.ID)
+	s.Bus.Publish("continue", nil)
+	ok(w)
+}
+
+// watchReport receives progress from the Companion extension running inside web apps.
+func (s *Server) watchReport(w http.ResponseWriter, r *http.Request) {
+	var rep struct {
+		Host, Title, Subtitle, URL, ShowURL, Artwork, Key string
+		Position, Duration                                float64
+		Live, Exact                                       bool
+	}
+	if !readJSON(w, r, &rep) {
+		return
+	}
+	st := s.Settings.Get()
+	a, found := s.Catalog.ForHost(rep.Host)
+	if !found && st.Jellyfin.Server != "" && rep.Host == hostOf(st.Jellyfin.Server) {
+		ok(w) // Jellyfin tracks its own progress
+		return
+	}
+	if !found || !st.HistoryEnabled || slices.Contains(st.HistoryOff, a.ID) || rep.Title == "" {
+		ok(w)
+		return
+	}
+	if !sameService(a, rep.URL) {
+		jsonErr(w, http.StatusBadRequest, "url/app mismatch")
+		return
+	}
+	if rep.ShowURL != "" && !sameService(a, rep.ShowURL) {
+		rep.ShowURL = ""
+	}
+	if rep.Artwork != "" && !strings.HasPrefix(rep.Artwork, "https://") {
+		rep.Artwork = ""
+	}
+	key := rep.Title
+	if rep.Key != "" {
+		key = rep.Key
+	}
+	s.Watch.Upsert(watch.Entry{
+		ID: watch.Key(a.ID, key), AppID: a.ID, Title: clip(rep.Title, 120), Subtitle: clip(rep.Subtitle, 160),
+		URL: rep.URL, ShowURL: rep.ShowURL, Artwork: rep.Artwork, Position: rep.Position, Duration: rep.Duration,
+		Live: rep.Live || a.Live, Exact: rep.Exact, Source: "web",
+	})
+	s.Bus.Publish("continue", nil)
+	ok(w)
+}
+
+func clip(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+func (s *Server) watchClear(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AppID string `json:"appId"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	s.Watch.Clear(req.AppID)
+	s.Bus.Publish("continue", nil)
+	ok(w)
+}
+
+// --- playback ---------------------------------------------------------------------
+
+func (s *Server) playJellyfin(id string, restart bool) error {
+	ctx := context.Background()
+	it, err := s.Jellyfin.Playable(ctx, id)
+	if err != nil {
+		return err
+	}
+	start := it.Position()
+	if restart {
+		start = 0
+	}
+	title := it.Name
+	if it.SeriesName != "" {
+		title = fmt.Sprintf("%s · S%d E%d · %s", it.SeriesName, it.SeasonNumber, it.EpisodeNumber, it.Name)
+	}
+	_ = s.Jellyfin.Report(ctx, "start", it.ID, start, false)
+	s.wakeTV()
+	return s.Player.Play(player.Request{
+		URL: s.Jellyfin.StreamURL(it.ID), Title: title, Start: start,
+		OnProgress: func(pos, dur float64, paused bool) { _ = s.Jellyfin.Report(ctx, "progress", it.ID, pos, paused) },
+		OnStop: func(pos, dur float64) {
+			_ = s.Jellyfin.Report(ctx, "stop", it.ID, pos, false)
+			s.jfMu.Lock()
+			s.jfAt = time.Time{}
+			s.jfMu.Unlock()
+			s.Bus.Publish("continue", nil)
+		},
+	})
+}
+
+func (s *Server) playLocal(path string, start float64) error {
+	roots := media.Roots(s.Settings.Get().MediaDirs)
+	if !media.Allowed(roots, path) || !media.IsVideo(path) {
+		return fmt.Errorf("not a playable media file")
+	}
+	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	id := watch.Key("local-files", path)
+	record := func(pos, dur float64) {
+		st := s.Settings.Get()
+		if !st.HistoryEnabled || slices.Contains(st.HistoryOff, "local-files") || pos < 10 {
+			return
+		}
+		s.Watch.Upsert(watch.Entry{ID: id, AppID: "local-files", Title: name, Subtitle: filepath.Base(filepath.Dir(path)),
+			URL: path, Position: pos, Duration: dur, Exact: true, Source: "local"})
+	}
+	s.wakeTV()
+	return s.Player.Play(player.Request{
+		URL: path, Title: name, Start: start,
+		OnProgress: func(pos, dur float64, _ bool) { record(pos, dur) },
+		OnStop:     func(pos, dur float64) { record(pos, dur); s.Bus.Publish("continue", nil) },
+	})
+}
+
+// --- jellyfin ---------------------------------------------------------------------
+
+func (s *Server) jfLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Server, Username, Password string }
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if err := s.Jellyfin.Login(r.Context(), req.Server, req.Username, req.Password); err != nil {
+		jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	_, _ = s.Settings.Update(func(st *config.Settings) error {
+		if !slices.Contains(st.Installed, "jellyfin") {
+			st.Installed = append([]string{"jellyfin"}, st.Installed...)
+		}
+		return nil
+	})
+	s.Bus.Publish("continue", nil)
+	s.Bus.Publish("apps", nil)
+	s.state(w, r)
+}
+
+func (s *Server) jfLogout(w http.ResponseWriter, r *http.Request) {
+	_ = s.Jellyfin.Logout()
+	s.jfMu.Lock()
+	s.jfCache, s.jfAt = nil, time.Time{}
+	s.jfMu.Unlock()
+	s.Bus.Publish("continue", nil)
+	s.state(w, r)
+}
+
+func (s *Server) jfPlay(w http.ResponseWriter, r *http.Request) {
+	var req idReq
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if err := s.playJellyfin(req.ID, false); err != nil {
+		jsonErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(w)
+}
+
+var safeID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+
+func (s *Server) jfImage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	id, typ := q.Get("id"), q.Get("type")
+	if !safeID.MatchString(id) || !slices.Contains([]string{"Backdrop", "Thumb", "Primary"}, typ) {
+		http.NotFound(w, r)
+		return
+	}
+	s.Jellyfin.ProxyImage(w, r, id, typ, q.Get("tag"))
+}
+
+// --- search -----------------------------------------------------------------------
+
+func (s *Server) search(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	type result struct {
+		Kind     string `json:"kind"` // app | jellyfin
+		ID       string `json:"id"`
+		Title    string `json:"title"`
+		Subtitle string `json:"subtitle"`
+		Artwork  string `json:"artwork,omitempty"`
+		Color    string `json:"color,omitempty"`
+		Ink      string `json:"ink,omitempty"`
+	}
+	out := []result{}
+	if q == "" {
+		writeJSON(w, out)
+		return
+	}
+	lq := strings.ToLower(q)
+	for _, a := range s.Catalog.All() {
+		if strings.Contains(strings.ToLower(a.Name), lq) {
+			out = append(out, result{Kind: "app", ID: a.ID, Title: a.Name, Subtitle: "App", Color: a.Color, Ink: a.Ink})
+		}
+	}
+	if s.Jellyfin.Connected() {
+		items, err := s.Jellyfin.Search(r.Context(), q)
+		if err == nil {
+			for _, it := range items {
+				res := result{Kind: "jellyfin", ID: it.ID, Title: it.Name, Subtitle: it.Type + " · Jellyfin"}
+				if it.Type == "Episode" {
+					res.Subtitle = fmt.Sprintf("%s · S%d E%d · Jellyfin", it.SeriesName, it.SeasonNumber, it.EpisodeNumber)
+				}
+				if it.ImageTags["Primary"] != "" {
+					res.Artwork = "/api/jellyfin/image?" + url.Values{"id": {it.ID}, "type": {"Primary"}, "tag": {it.ImageTags["Primary"]}}.Encode()
+				}
+				out = append(out, res)
+			}
+		}
+	}
+	writeJSON(w, out)
+}
+
+// --- local files ------------------------------------------------------------------
+
+func (s *Server) files(w http.ResponseWriter, r *http.Request) {
+	roots := media.Roots(s.Settings.Get().MediaDirs)
+	p := r.URL.Query().Get("path")
+	if p == "" {
+		writeJSON(w, map[string]any{"path": "", "entries": roots})
+		return
+	}
+	list, err := media.List(roots, p)
+	if err != nil {
+		jsonErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"path": p, "entries": list})
+}
+
+func (s *Server) filePlay(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path string `json:"path"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	start := 0.0
+	if e, ok := s.Watch.Get(watch.Key("local-files", req.Path)); ok {
+		start = e.Position
+	}
+	if err := s.playLocal(req.Path, start); err != nil {
+		jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ok(w)
+}
+
+// --- input, casting, home ---------------------------------------------------------
+
+// Action handles a remote button from any source (CEC, phone remote).
+func (s *Server) Action(a string) {
+	st := s.Settings.Get()
+	switch a {
+	case "home":
+		_ = s.Launcher.Home()
+		s.Bus.Publish("home", nil)
+		return
+	case "menu":
+		_ = s.Launcher.Home()
+		s.Bus.Publish("quickpanel", nil)
+		return
+	case "volup", "voldown", "mute":
+		if st.CEC.Enabled && st.CEC.VolumeViaTV && s.CEC.Status().Available {
+			if err := s.CEC.Volume(a); err == nil {
+				return
+			}
+		}
+	}
+	if s.Keyboard != nil {
+		if code, ok := input.Injected[a]; ok {
+			_ = s.Keyboard.Tap(code)
+		}
+		return
+	}
+	s.Bus.Publish("key", a) // dev mode: the shell handles it directly
+}
+
+func (s *Server) inputKey(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Key string `json:"key"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if _, known := input.Injected[req.Key]; !known && req.Key != "home" && req.Key != "menu" {
+		jsonErr(w, http.StatusBadRequest, "unknown key")
+		return
+	}
+	s.Action(req.Key)
+	ok(w)
+}
+
+func (s *Server) inputText(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Text string `json:"text"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	req.Text = clip(req.Text, 500)
+	// The shell fills its focused field itself; when a web app is in front, type into it.
+	if s.Keyboard != nil && s.Launcher.Foreground() != "shell" && s.Launcher.Foreground() != "" {
+		_ = s.Keyboard.Type(req.Text)
+	} else {
+		s.Bus.Publish("text", req.Text)
+	}
+	ok(w)
+}
+
+var (
+	ytID     = regexp.MustCompile(`(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/|embed/)|youtu\.be/)([A-Za-z0-9_-]{11})`)
+	mediaExt = regexp.MustCompile(`(?i)\.(mp4|mkv|webm|mov|m4v|m3u8|mpd|mp3|flac|ogg|ts)(\?|$)`)
+)
+
+func (s *Server) cast(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		URL  string `json:"url"`
+		From string `json:"from"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	u, err := url.Parse(strings.TrimSpace(req.URL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		jsonErr(w, http.StatusBadRequest, "that doesn't look like a web link")
+		return
+	}
+	link := u.String()
+	from := clip(req.From, 40)
+	if from == "" {
+		from = "A phone"
+	}
+	switch {
+	case ytID.MatchString(link):
+		id := ytID.FindStringSubmatch(link)[1]
+		err = s.openApp("youtube", "https://www.youtube.com/tv#/watch?v="+id)
+		s.Bus.Publish("cast", map[string]string{"from": from, "title": "YouTube video", "via": "Link"})
+	case mediaExt.MatchString(u.Path):
+		s.wakeTV()
+		err = s.Player.Play(player.Request{URL: link, Title: filepath.Base(u.Path)})
+		s.Bus.Publish("cast", map[string]string{"from": from, "title": filepath.Base(u.Path), "via": "Link"})
+	default:
+		if a, found := s.Catalog.ForHost(u.Hostname()); found {
+			err = s.openApp(a.ID, link)
+		} else {
+			s.wakeTV()
+			err = s.Launcher.Open(catalog.App{ID: "web", Name: "Web", Kind: "web", URL: link}, link)
+		}
+		s.Bus.Publish("cast", map[string]string{"from": from, "title": u.Hostname(), "via": "Link"})
+	}
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(w)
+}
+
+func (s *Server) home(w http.ResponseWriter, r *http.Request) {
+	s.Action("home")
+	ok(w)
+}
+
+// --- pairing ----------------------------------------------------------------------
+
+func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{"tvName": s.Settings.Get().TVName, "paired": s.authorized(r), "theme": s.Settings.Get().Theme})
+}
+
+func (s *Server) pairStart(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if s.Bus.Subscribers() == 0 {
+		jsonErr(w, http.StatusServiceUnavailable, "the TV screen isn't running")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = "Phone"
+	}
+	id, code := s.Pairs.Start(name)
+	s.Bus.Publish("pair", map[string]string{"name": name, "code": code})
+	writeJSON(w, map[string]string{"id": id})
+}
+
+func (s *Server) pairFinish(w http.ResponseWriter, r *http.Request) {
+	var req struct{ ID, Code string }
+	if !readJSON(w, r, &req) {
+		return
+	}
+	token, err := s.Pairs.Finish(req.ID, req.Code)
+	if err != nil {
+		jsonErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: "sb_token", Value: token, Path: "/", HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, MaxAge: 400 * 24 * 3600})
+	s.Bus.Publish("paired", nil)
+	ok(w)
+}
+
+func (s *Server) devices(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.Pairs.List()) }
+
+func (s *Server) deviceRemove(w http.ResponseWriter, r *http.Request) {
+	var req idReq
+	if !readJSON(w, r, &req) {
+		return
+	}
+	s.Pairs.Remove(req.ID)
+	ok(w)
+}
+
+// --- CEC & system -----------------------------------------------------------------
+
+func (s *Server) cecStatus(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.CEC.Status()) }
+
+func (s *Server) cecAction(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action string `json:"action"` // wake | standby | rescan
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	var err error
+	switch req.Action {
+	case "wake":
+		err = s.CEC.WakeTV(true)
+	case "standby":
+		err = s.CEC.StandbyTV()
+	case "rescan":
+		s.ApplyCEC()
+	default:
+		err = fmt.Errorf("unknown action")
+	}
+	if err != nil {
+		jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, s.CEC.Status())
+}
+
+func (s *Server) system(w http.ResponseWriter, r *http.Request) { writeJSON(w, sysinfo.Get()) }
+
+func (s *Server) power(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action string `json:"action"` // reboot | poweroff
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if s.Dev {
+		jsonErr(w, http.StatusConflict, "power controls are disabled in dev mode")
+		return
+	}
+	if req.Action != "reboot" && req.Action != "poweroff" {
+		jsonErr(w, http.StatusBadRequest, "unknown action")
+		return
+	}
+	st := s.Settings.Get()
+	if req.Action == "poweroff" && st.CEC.Enabled && st.CEC.StandbyTVOnPowerOff {
+		_ = s.CEC.StandbyTV()
+	}
+	ok(w)
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		_ = exec.Command("systemctl", req.Action).Run()
+	}()
+}
+
+// --- updates ----------------------------------------------------------------------
+
+func (s *Server) updateStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, s.Updater.Status())
+}
+
+func (s *Server) updateCheck(w http.ResponseWriter, r *http.Request) {
+	st, err := s.Updater.Check(r.Context())
+	if err != nil {
+		jsonErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, st)
+}
+
+func (s *Server) updateInstall(w http.ResponseWriter, r *http.Request) {
+	go func() {
+		if err := s.Updater.Install(s.Ctx); err != nil {
+			s.toast("Update failed", err.Error())
+		}
+	}()
+	writeJSON(w, s.Updater.Status())
+}

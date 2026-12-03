@@ -1,0 +1,164 @@
+// Package config holds persistent user settings.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+)
+
+type CEC struct {
+	Enabled             bool   `json:"enabled"`
+	PowerOnTV           bool   `json:"powerOnTV"`           // turn the TV on at boot and when a cast arrives
+	SwitchInput         bool   `json:"switchInput"`         // make Hearth the active TV input on launch/cast
+	PauseOnTVOff        bool   `json:"pauseOnTVOff"`        // pause playback when the TV goes to standby
+	StandbyTVOnPowerOff bool   `json:"standbyTVOnPowerOff"` // turn the TV off when Hearth powers off
+	VolumeViaTV         bool   `json:"volumeViaTV"`         // send volume keys to the TV / AV receiver
+	Device              string `json:"device"`              // e.g. /dev/cec0; empty = auto
+}
+
+type Casting struct {
+	YouTube  bool   `json:"youtube"`
+	AirPlay  bool   `json:"airplay"`
+	DLNA     bool   `json:"dlna"`
+	Jellyfin bool   `json:"jellyfin"`
+	Guests   string `json:"guests"` // ask | allow | block
+}
+
+type Updates struct {
+	Auto    bool   `json:"auto"`    // install automatically when the TV is idle
+	Channel string `json:"channel"` // stable | beta
+	Feed    string `json:"feed"`    // override the build's default feed URL
+}
+
+type Jellyfin struct {
+	Server   string `json:"server"`
+	UserID   string `json:"userId"`
+	UserName string `json:"userName"`
+	Token    string `json:"token"`
+	DeviceID string `json:"deviceId"`
+}
+
+type Settings struct {
+	SetupDone      bool     `json:"setupDone"`
+	Language       string   `json:"language"`
+	TVName         string   `json:"tvName"`
+	Theme          string   `json:"theme"` // dark | light
+	ReduceMotion   bool     `json:"reduceMotion"`
+	NavSound       bool     `json:"navSound"`
+	Installed      []string `json:"installed"` // app ids in Home order
+	Hidden         []string `json:"hidden"`
+	Sources        []string `json:"sources"` // extra catalog URLs
+	MediaDirs      []string `json:"mediaDirs"`
+	HistoryEnabled bool     `json:"historyEnabled"`
+	HistoryOff     []string `json:"historyOff"` // app ids excluded from watch history
+	ShowLibraryRow bool     `json:"showLibraryRow"`
+	MaxRunningApps int      `json:"maxRunningApps"`
+	CEC            CEC      `json:"cec"`
+	Casting        Casting  `json:"casting"`
+	Jellyfin       Jellyfin `json:"jellyfin"`
+	Updates        Updates  `json:"updates"`
+}
+
+func Defaults() Settings {
+	home, _ := os.UserHomeDir()
+	return Settings{
+		Language:       "en-US",
+		TVName:         "Living Room",
+		Theme:          "dark",
+		Installed:      []string{},
+		Hidden:         []string{},
+		Sources:        []string{},
+		MediaDirs:      []string{filepath.Join(home, "Videos"), "/media"},
+		HistoryEnabled: true,
+		HistoryOff:     []string{},
+		MaxRunningApps: 2,
+		CEC: CEC{
+			Enabled: true, PowerOnTV: true, SwitchInput: true,
+			PauseOnTVOff: true, StandbyTVOnPowerOff: false, VolumeViaTV: true,
+		},
+		Casting: Casting{YouTube: true, AirPlay: true, DLNA: true, Jellyfin: true, Guests: "ask"},
+		Updates: Updates{Auto: true, Channel: "stable"},
+	}
+}
+
+// Store is a thread-safe, file-backed settings store.
+type Store struct {
+	mu   sync.RWMutex
+	path string
+	s    Settings
+	subs []func(Settings)
+}
+
+func Open(path string) (*Store, error) {
+	st := &Store{path: path, s: Defaults()}
+	b, err := os.ReadFile(path)
+	if err == nil {
+		if err := json.Unmarshal(b, &st.s); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return st, nil
+}
+
+// Get returns a deep copy of the current settings.
+func (st *Store) Get() Settings {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return clone(st.s)
+}
+
+// Update applies fn to the settings and persists them.
+func (st *Store) Update(fn func(*Settings) error) (Settings, error) {
+	st.mu.Lock()
+	next := clone(st.s)
+	if err := fn(&next); err != nil {
+		st.mu.Unlock()
+		return st.s, err
+	}
+	if err := WriteJSON(st.path, next); err != nil {
+		st.mu.Unlock()
+		return st.s, err
+	}
+	st.s = next
+	subs := append([]func(Settings){}, st.subs...)
+	st.mu.Unlock()
+	for _, f := range subs {
+		f(clone(next))
+	}
+	return clone(next), nil
+}
+
+// OnChange registers a callback run after every successful update.
+func (st *Store) OnChange(f func(Settings)) {
+	st.mu.Lock()
+	st.subs = append(st.subs, f)
+	st.mu.Unlock()
+}
+
+func clone(s Settings) Settings {
+	b, _ := json.Marshal(s)
+	var out Settings
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+// WriteJSON atomically writes v as indented JSON.
+func WriteJSON(path string, v any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

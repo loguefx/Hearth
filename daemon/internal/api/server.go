@@ -1,0 +1,243 @@
+// Package api is the HTTP server for the TV shell, the phone remote and the browser extension.
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"io/fs"
+	"log/slog"
+	"mime"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"hearth/internal/catalog"
+	"hearth/internal/cec"
+	"hearth/internal/config"
+	"hearth/internal/events"
+	"hearth/internal/input"
+	"hearth/internal/jellyfin"
+	"hearth/internal/launcher"
+	"hearth/internal/pair"
+	"hearth/internal/player"
+	"hearth/internal/update"
+	"hearth/internal/watch"
+)
+
+type Server struct {
+	Log      *slog.Logger
+	Version  string
+	Dev      bool
+	Port     string
+	UI       fs.FS
+	Settings *config.Store
+	Catalog  *catalog.Catalog
+	Bus      *events.Bus
+	Launcher *launcher.Launcher
+	Player   *player.Player
+	Watch    *watch.Store
+	Jellyfin *jellyfin.Client
+	CEC      *cec.Manager
+	Pairs    *pair.Store
+	Updater  *update.Updater
+	Keyboard *input.Keyboard // nil in dev mode: keys go to the shell over SSE instead
+	ExtKey   string
+	Ctx      context.Context
+
+	ShellKey string
+	jfMu     sync.Mutex
+	jfCache  []watch.Entry
+	jfAt     time.Time
+}
+
+func randKey() string {
+	b := make([]byte, 24)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// LoadSecrets reads (or creates) the shell cookie value and extension key, so they
+// survive restarts and updates: the kiosk page and the browser extension keep working.
+func LoadSecrets(path string) (shellKey, extKey string) {
+	var sec struct{ Shell, Ext string }
+	if b, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(b, &sec)
+	}
+	if len(sec.Shell) < 32 || len(sec.Ext) < 32 {
+		sec.Shell, sec.Ext = randKey(), randKey()
+		_ = config.WriteJSON(path, sec)
+	}
+	return sec.Shell, sec.Ext
+}
+
+func (s *Server) Handler() http.Handler {
+	if s.ShellKey == "" {
+		s.ShellKey = randKey()
+	}
+	mux := http.NewServeMux()
+
+	// Open endpoints (phone pairing).
+	mux.HandleFunc("GET /api/hello", s.hello)
+	mux.HandleFunc("POST /api/pair/start", s.pairStart)
+	mux.HandleFunc("POST /api/pair/finish", s.pairFinish)
+
+	// Authenticated API.
+	api := http.NewServeMux()
+	api.HandleFunc("GET /api/events", s.Bus.ServeSSE)
+	api.HandleFunc("GET /api/state", s.state)
+	api.HandleFunc("POST /api/settings", s.updateSettings)
+	api.HandleFunc("GET /api/catalog", s.catalogList)
+	api.HandleFunc("POST /api/catalog/refresh", s.catalogRefresh)
+	api.HandleFunc("POST /api/apps/install", s.appInstall)
+	api.HandleFunc("POST /api/apps/uninstall", s.appUninstall)
+	api.HandleFunc("POST /api/apps/order", s.appOrder)
+	api.HandleFunc("POST /api/apps/open", s.appOpen)
+	api.HandleFunc("GET /api/continue", s.continueList)
+	api.HandleFunc("POST /api/continue/open", s.continueOpen)
+	api.HandleFunc("POST /api/continue/remove", s.continueRemove)
+	api.HandleFunc("POST /api/watch/report", s.watchReport)
+	api.HandleFunc("POST /api/watch/clear", s.watchClear)
+	api.HandleFunc("POST /api/jellyfin/login", s.jfLogin)
+	api.HandleFunc("POST /api/jellyfin/logout", s.jfLogout)
+	api.HandleFunc("POST /api/jellyfin/play", s.jfPlay)
+	api.HandleFunc("GET /api/jellyfin/image", s.jfImage)
+	api.HandleFunc("GET /api/search", s.search)
+	api.HandleFunc("GET /api/files", s.files)
+	api.HandleFunc("POST /api/files/play", s.filePlay)
+	api.HandleFunc("POST /api/input", s.inputKey)
+	api.HandleFunc("POST /api/input/text", s.inputText)
+	api.HandleFunc("POST /api/cast", s.cast)
+	api.HandleFunc("POST /api/home", s.home)
+	api.HandleFunc("GET /api/devices", s.devices)
+	api.HandleFunc("POST /api/devices/remove", s.deviceRemove)
+	api.HandleFunc("GET /api/cec", s.cecStatus)
+	api.HandleFunc("POST /api/cec/action", s.cecAction)
+	api.HandleFunc("GET /api/system", s.system)
+	api.HandleFunc("POST /api/system/power", s.power)
+	api.HandleFunc("GET /api/update", s.updateStatus)
+	api.HandleFunc("POST /api/update/check", s.updateCheck)
+	api.HandleFunc("POST /api/update/install", s.updateInstall)
+	mux.Handle("/api/", s.requireAuth(api))
+
+	// Static UI.
+	static := http.FileServerFS(s.UI)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
+			if !s.isLocalShell(r) {
+				http.Redirect(w, r, "/remote", http.StatusFound)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: "sb_shell", Value: s.ShellKey, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		}
+		if r.URL.Path == "/remote" {
+			r.URL.Path = "/remote.html"
+		}
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		static.ServeHTTP(w, r)
+	})
+	return securityHeaders(mux)
+}
+
+func securityHeaders(h http.Handler) http.Handler {
+	_ = mime.AddExtensionType(".woff2", "font/woff2")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		h.ServeHTTP(w, r)
+	})
+}
+
+func isLoopback(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// isLocalShell: a loopback request whose Host header is a loopback name (blocks DNS rebinding).
+func (s *Server) isLocalShell(r *http.Request) bool {
+	if !isLoopback(r) {
+		return false
+	}
+	h := r.Host
+	if hh, _, err := net.SplitHostPort(h); err == nil {
+		h = hh
+	}
+	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+}
+
+// requireAuth admits: the shell (cookie), the extension (key header), paired phones (token cookie),
+// and in dev mode any loopback request. State-changing requests must be JSON, which plain
+// cross-site forms can't send, so other web pages in the browser can't drive the API.
+func (s *Server) requireAuth(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			jsonErr(w, http.StatusUnsupportedMediaType, "JSON required")
+			return
+		}
+		if s.authorized(r) {
+			h.ServeHTTP(w, r)
+			return
+		}
+		jsonErr(w, http.StatusUnauthorized, "not paired")
+	})
+}
+
+func (s *Server) authorized(r *http.Request) bool {
+	if s.isLocalShell(r) {
+		if s.Dev {
+			return true
+		}
+		if k := r.Header.Get("X-Hearth-Key"); k != "" && k == s.ExtKey {
+			return true
+		}
+		if c, err := r.Cookie("sb_shell"); err == nil && c.Value == s.ShellKey {
+			return true
+		}
+	}
+	if c, err := r.Cookie("sb_token"); err == nil {
+		if _, ok := s.Pairs.Check(c.Value); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// --- helpers -------------------------------------------------------------------
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func jsonErr(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v); err != nil {
+		jsonErr(w, http.StatusBadRequest, "bad JSON: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func ok(w http.ResponseWriter) { writeJSON(w, map[string]bool{"ok": true}) }
+
+func (s *Server) toast(title, detail string) {
+	s.Bus.Publish("toast", map[string]string{"title": title, "detail": detail})
+}

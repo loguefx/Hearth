@@ -1,0 +1,87 @@
+// Hearth Companion content script.
+// 1. While a video plays, report what it is and where you are, so Continue watching can
+//    reopen the same service at the same episode.
+// 2. Map the remote's Back button: go back inside the service, or return to Hearth Home
+//    when there is nowhere left to go back to.
+(() => {
+  'use strict';
+  const host = location.hostname.replace(/^www\./, '');
+  const send = (msg) => { try { chrome.runtime.sendMessage(msg); } catch (_) {} };
+  const text = (sel) => document.querySelector(sel)?.textContent?.trim() || '';
+
+  // Per-service adapters. Each returns {title, subtitle, url, showUrl, exact} or null.
+  // Generic fallback uses Media Session metadata, which most services set.
+  const adapters = {
+    'netflix.com': () => {
+      const m = location.pathname.match(/^\/watch\/(\d+)/);
+      if (!m) return null;
+      const box = document.querySelector('[data-uia="video-title"]');
+      const show = box?.querySelector('h4')?.textContent?.trim() || box?.childNodes[0]?.textContent?.trim() || '';
+      const spans = box ? [...box.querySelectorAll('span')].map((s) => s.textContent.trim()) : [];
+      return { title: show, subtitle: spans.join(' · '), url: `https://www.netflix.com/watch/${m[1]}`, exact: true };
+    },
+    'youtube.com': () => {
+      const id = new URLSearchParams(location.hash.split('?')[1] || location.search).get('v');
+      if (!id) return null;
+      const md = navigator.mediaSession?.metadata;
+      return { title: md?.title || document.title.replace(/ - YouTube$/, ''), subtitle: md?.artist || '',
+               url: `https://www.youtube.com/tv#/watch?v=${id}`, exact: true, key: id };
+    },
+  };
+
+  function generic() {
+    const md = navigator.mediaSession?.metadata;
+    const watchy = /\/(watch|play|video|player|movies?|episode)/i.test(location.pathname);
+    let title = md?.album || md?.artist || md?.title || '';
+    let subtitle = md && title !== md.title ? md.title : '';
+    if (!title) {
+      title = document.title.replace(/\s*[|\-–·]\s*[^|\-–·]+$/, '').trim(); // strip " | Service"
+    }
+    return { title, subtitle, url: location.href, exact: watchy };
+  }
+
+  function artwork() {
+    const art = navigator.mediaSession?.metadata?.artwork || [];
+    const best = [...art].sort((a, b) => (parseInt(b.sizes) || 0) - (parseInt(a.sizes) || 0))[0];
+    return best?.src || document.querySelector('meta[property="og:image"]')?.content || '';
+  }
+
+  function mainVideo() {
+    return [...document.querySelectorAll('video')]
+      .filter((v) => v.readyState > 0 && (v.duration > 30 || v.duration === Infinity))
+      .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+  }
+
+  let last = 0;
+  function report(force) {
+    const v = mainVideo();
+    if (!v) return;
+    if (!force && (v.paused || Date.now() - last < 15000)) return;
+    const info = (adapters[host] || generic)() || generic();
+    if (!info.title) return;
+    last = Date.now();
+    send({
+      type: 'report', ...info, artwork: artwork(),
+      position: isFinite(v.currentTime) ? v.currentTime : 0,
+      duration: isFinite(v.duration) ? v.duration : 0,
+      live: v.duration === Infinity,
+    });
+  }
+  setInterval(() => report(false), 5000);
+  document.addEventListener('pause', () => report(true), true);
+  document.addEventListener('ended', () => report(true), true);
+  addEventListener('pagehide', () => report(true));
+  document.addEventListener('visibilitychange', () => document.hidden && report(true));
+
+  // Remote Back button (KEY_BACK arrives as "BrowserBack").
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'BrowserBack' && e.key !== 'GoBack') return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (document.fullscreenElement) { document.exitFullscreen(); return; }
+    report(true);
+    const before = location.href;
+    history.back();
+    setTimeout(() => { if (location.href === before) send({ type: 'home' }); }, 450);
+  }, true);
+})();

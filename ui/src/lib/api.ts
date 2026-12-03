@@ -1,0 +1,196 @@
+// Typed client for hearthd.
+
+export interface CECStatus {
+  available: boolean;
+  device?: string;
+  adapter?: string;
+  physAddr?: string;
+  tvName?: string;
+  keySource?: string;
+  tvOn?: boolean;
+  message: string;
+}
+
+export interface Settings {
+  setupDone: boolean;
+  language: string;
+  tvName: string;
+  theme: 'dark' | 'light';
+  reduceMotion: boolean;
+  navSound: boolean;
+  installed: string[];
+  hidden: string[];
+  sources: string[];
+  mediaDirs: string[];
+  historyEnabled: boolean;
+  historyOff: string[];
+  maxRunningApps: number;
+  cec: {
+    enabled: boolean;
+    powerOnTV: boolean;
+    switchInput: boolean;
+    pauseOnTVOff: boolean;
+    standbyTVOnPowerOff: boolean;
+    volumeViaTV: boolean;
+    device: string;
+  };
+  casting: { youtube: boolean; airplay: boolean; dlna: boolean; jellyfin: boolean; guests: 'ask' | 'allow' | 'block' };
+  updates: { auto: boolean; channel: 'stable' | 'beta'; feed: string };
+}
+
+export interface UpdateStatus {
+  current: string;
+  latest?: string;
+  available: boolean;
+  notes?: string;
+  checked?: string;
+  state: 'idle' | 'checking' | 'downloading' | 'installing' | 'restarting' | 'error';
+  progress?: number;
+  error?: string;
+  configured: boolean;
+  canInstall: boolean;
+  reason?: string;
+  feed?: string;
+}
+
+export interface State {
+  version: string;
+  dev: boolean;
+  mode: string;
+  settings: Settings;
+  jellyfin: { connected: boolean; server: string; user: string };
+  cec: CECStatus;
+  browser: { name: string; chromium: boolean };
+  mpv: boolean;
+  remoteUrl: string;
+  running: string[];
+}
+
+export interface AppInfo {
+  id: string;
+  name: string;
+  category: string;
+  kind: 'native' | 'web' | 'leanback' | 'custom';
+  url?: string;
+  color: string;
+  ink: string;
+  description: string;
+  maxQuality: string;
+  casting: string;
+  remote: string;
+  size: string;
+  live?: boolean;
+  builtin?: boolean;
+  source: string;
+  installed: boolean;
+  available: boolean;
+  note?: string;
+}
+
+export interface Tile {
+  id: string;
+  appId: string;
+  appName: string;
+  color: string;
+  ink: string;
+  title: string;
+  subtitle: string;
+  url: string;
+  showUrl?: string;
+  artwork?: string;
+  position: number;
+  duration: number;
+  live?: boolean;
+  exact: boolean;
+  source: 'web' | 'local' | 'jellyfin';
+  updatedAt: string;
+}
+
+export interface SearchResult {
+  kind: 'app' | 'jellyfin';
+  id: string;
+  title: string;
+  subtitle: string;
+  artwork?: string;
+  color?: string;
+  ink?: string;
+}
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  dir: boolean;
+  size?: number;
+}
+
+export interface SystemInfo {
+  model: string;
+  cpu: string;
+  cores: number;
+  memoryMB: number;
+  arch: string;
+  kernel: string;
+  hwDecode: string[] | null;
+  tier: number;
+  tierNote: string;
+  addresses: string[] | null;
+  hostname: string;
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    credentials: 'same-origin',
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, data.error || res.statusText);
+  return data as T;
+}
+
+const get = <T>(p: string) => req<T>('GET', p);
+const post = <T = { ok: boolean }>(p: string, body: unknown = {}) => req<T>('POST', p, body);
+
+export const api = {
+  state: () => get<State>('/api/state'),
+  settings: (patch: Partial<Settings> | Record<string, unknown>) => post<Settings>('/api/settings', patch),
+  catalog: () => get<{ apps: AppInfo[]; installed: AppInfo[]; sourceErrors: Record<string, string> }>('/api/catalog'),
+  refreshCatalog: () => post<{ apps: AppInfo[]; installed: AppInfo[]; sourceErrors: Record<string, string> }>('/api/catalog/refresh'),
+  install: (id: string) => post('/api/apps/install', { id }),
+  uninstall: (id: string) => post('/api/apps/uninstall', { id }),
+  order: (ids: string[]) => post('/api/apps/order', { ids }),
+  open: (id: string, url?: string) => post('/api/apps/open', { id, url }),
+  continue: () => get<Tile[]>('/api/continue'),
+  openContinue: (id: string, mode: 'resume' | 'restart' | 'show') => post('/api/continue/open', { id, mode }),
+  removeContinue: (id: string) => post('/api/continue/remove', { id }),
+  clearHistory: (appId = '') => post('/api/watch/clear', { appId }),
+  jfLogin: (server: string, username: string, password: string) => post<State>('/api/jellyfin/login', { server, username, password }),
+  jfLogout: () => post<State>('/api/jellyfin/logout'),
+  jfPlay: (id: string) => post('/api/jellyfin/play', { id }),
+  search: (q: string) => get<SearchResult[]>('/api/search?q=' + encodeURIComponent(q)),
+  files: (path = '') => get<{ path: string; entries: FileEntry[] }>('/api/files?path=' + encodeURIComponent(path)),
+  playFile: (path: string) => post('/api/files/play', { path }),
+  key: (key: string) => post('/api/input', { key }),
+  text: (text: string) => post('/api/input/text', { text }),
+  cast: (url: string, from: string) => post('/api/cast', { url, from }),
+  home: () => post('/api/home'),
+  devices: () => get<{ id: string; name: string; paired: string; lastSeen: string }[]>('/api/devices'),
+  removeDevice: (id: string) => post('/api/devices/remove', { id }),
+  cec: () => get<CECStatus>('/api/cec'),
+  cecAction: (action: 'wake' | 'standby' | 'rescan') => post<CECStatus>('/api/cec/action', { action }),
+  system: () => get<SystemInfo>('/api/system'),
+  power: (action: 'reboot' | 'poweroff') => post('/api/system/power', { action }),
+  update: () => get<UpdateStatus>('/api/update'),
+  checkUpdate: () => post<UpdateStatus>('/api/update/check'),
+  installUpdate: () => post<UpdateStatus>('/api/update/install'),
+  hello: () => get<{ tvName: string; paired: boolean; theme: string }>('/api/hello'),
+  pairStart: (name: string) => post<{ id: string }>('/api/pair/start', { name }),
+  pairFinish: (id: string, code: string) => post('/api/pair/finish', { id, code }),
+};

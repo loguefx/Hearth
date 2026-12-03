@@ -1,0 +1,238 @@
+// Global UI state, view routing and the live event stream from hearthd.
+import { api, ApiError, type AppInfo, type State, type Tile, type UpdateStatus } from './api';
+import { action, focusInitial, setNavSound } from './nav';
+
+export type View =
+  | { name: 'home' }
+  | { name: 'store'; tab?: string }
+  | { name: 'app'; id: string }
+  | { name: 'sources' }
+  | { name: 'settings'; section?: string }
+  | { name: 'search' }
+  | { name: 'files'; path?: string };
+
+export interface Toast {
+  id: number;
+  title: string;
+  detail?: string;
+  icon?: string;
+}
+
+export interface MenuItem {
+  label: string;
+  danger?: boolean;
+  run: () => void | Promise<void>;
+}
+
+export interface TextPrompt {
+  title: string;
+  value: string;
+  secret?: boolean;
+  hint?: string;
+  done: (value: string) => void | Promise<void>;
+}
+
+export const ui = $state({
+  state: null as State | null,
+  apps: [] as AppInfo[],
+  installed: [] as AppInfo[],
+  sourceErrors: {} as Record<string, string>,
+  continue: [] as Tile[],
+  view: { name: 'home' } as View,
+  stack: [] as { view: View; focus?: string }[],
+  focusId: undefined as string | undefined,
+  toasts: [] as Toast[],
+  pair: null as { name: string; code: string } | null,
+  quick: false,
+  menu: null as { title?: string; items: MenuItem[] } | null,
+  prompt: null as TextPrompt | null,
+  connected: true,
+  update: null as UpdateStatus | null,
+});
+
+// --- navigation between views ---
+
+function currentFocusId() {
+  return (document.activeElement as HTMLElement | null)?.dataset.navId;
+}
+
+export function go(view: View) {
+  ui.stack.push({ view: ui.view, focus: currentFocusId() });
+  ui.focusId = undefined;
+  ui.view = view;
+}
+
+export function goBack(): boolean {
+  const prev = ui.stack.pop();
+  if (!prev) return false;
+  ui.focusId = prev.focus;
+  ui.view = prev.view;
+  return true;
+}
+
+export function goHome() {
+  ui.menu = null;
+  ui.prompt = null;
+  ui.quick = false;
+  ui.stack = [];
+  ui.focusId = undefined;
+  ui.view = { name: 'home' };
+  setTimeout(() => focusInitial(), 50);
+}
+
+// --- feedback ---
+
+let toastId = 0;
+export function toast(title: string, detail?: string, icon?: string) {
+  const t = { id: ++toastId, title, detail, icon };
+  ui.toasts.push(t);
+  setTimeout(() => (ui.toasts = ui.toasts.filter((x) => x.id !== t.id)), 4500);
+}
+
+export async function attempt<T>(p: Promise<T>, failTitle = 'Something went wrong'): Promise<T | undefined> {
+  try {
+    return await p;
+  } catch (e) {
+    toast(failTitle, (e as Error).message, '!');
+    return undefined;
+  }
+}
+
+// --- data ---
+
+export function appById(id: string) {
+  return ui.apps.find((a) => a.id === id);
+}
+
+export async function loadState() {
+  try {
+    ui.state = await api.state();
+  } catch (e) {
+    // The shell cookie is set when this page loads; a reload fetches a fresh one.
+    if (e instanceof ApiError && e.status === 401) setTimeout(() => location.reload(), 1000);
+    throw e;
+  }
+  applyLook();
+}
+
+export async function loadCatalog() {
+  const c = await api.catalog();
+  ui.apps = c.apps;
+  ui.installed = c.installed ?? [];
+  ui.sourceErrors = c.sourceErrors ?? {};
+}
+
+export async function loadContinue() {
+  ui.continue = await api.continue();
+}
+
+export async function saveSettings(patch: Record<string, unknown>) {
+  const s = await attempt(api.settings(patch), "Couldn't save setting");
+  if (s && ui.state) {
+    ui.state.settings = s;
+    applyLook();
+  }
+}
+
+export function applyLook() {
+  const s = ui.state?.settings;
+  if (!s) return;
+  const html = document.documentElement;
+  html.dataset.theme = s.theme;
+  html.dataset.motion = s.reduceMotion ? 'reduced' : 'full';
+  setNavSound(s.navSound);
+}
+
+/** Open an app tile. Built-in apps open their own views. */
+export async function openApp(app: AppInfo) {
+  if (app.id === 'local-files') return go({ name: 'files' });
+  if (app.id === 'jellyfin' && !ui.state?.jellyfin.connected) {
+    toast('Connect Jellyfin first', 'Settings → Media → Jellyfin');
+    return go({ name: 'settings', section: 'media' });
+  }
+  if (!app.available) return toast(`${app.name} isn't available yet`, app.note);
+  await attempt(api.open(app.id), `Couldn't open ${app.name}`);
+}
+
+// --- live events ---
+
+export function connectEvents() {
+  const es = new EventSource('/api/events');
+  es.onopen = () => {
+    if (!ui.connected) {
+      ui.connected = true;
+      refreshAll();
+    }
+  };
+  es.onerror = () => (ui.connected = false);
+  es.onmessage = (m) => {
+    const ev = JSON.parse(m.data) as { type: string; data: any };
+    switch (ev.type) {
+      case 'home':
+        goHome();
+        loadContinue();
+        break;
+      case 'quickpanel':
+        ui.quick = true;
+        break;
+      case 'key':
+        action(ev.data);
+        break;
+      case 'text': {
+        const el = document.activeElement as HTMLInputElement | null;
+        if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
+          el.value = ev.data;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        } else if (ui.prompt) {
+          ui.prompt.value = ev.data;
+        }
+        break;
+      }
+      case 'continue':
+        loadContinue();
+        break;
+      case 'apps':
+      case 'catalog':
+        loadCatalog();
+        break;
+      case 'settings':
+        if (ui.state) ui.state.settings = ev.data;
+        applyLook();
+        break;
+      case 'cec':
+        if (ui.state) ui.state.cec = ev.data;
+        break;
+      case 'update': {
+        const was = ui.update;
+        ui.update = ev.data;
+        if (ev.data.available && !was?.available) toast(`Update ${ev.data.latest} is available`, 'Settings → Updates');
+        if (ev.data.state === 'restarting') toast('Installing update', 'Hearth will be back in a few seconds.', '⟳');
+        break;
+      }
+      case 'toast':
+        toast(ev.data.title, ev.data.detail);
+        break;
+      case 'cast':
+        toast(`${ev.data.from} is casting`, `“${ev.data.title}” · ${ev.data.via}`, '📱');
+        break;
+      case 'pair':
+        ui.pair = ev.data;
+        setTimeout(() => {
+          if (ui.pair?.code === ev.data.code) ui.pair = null;
+        }, 120000);
+        break;
+      case 'paired':
+        if (ui.pair) toast(`${ui.pair.name} paired`, 'It can now control this TV.', '📱');
+        ui.pair = null;
+        break;
+    }
+  };
+}
+
+export async function refreshAll() {
+  await Promise.allSettled([loadState(), loadCatalog(), loadContinue(), api.update().then((u) => (ui.update = u))]);
+  // First paint happens before data arrives; give focus to the right tile once it has.
+  setTimeout(() => {
+    if (document.activeElement === document.body) focusInitial(ui.focusId);
+  }, 60);
+}

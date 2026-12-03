@@ -1,0 +1,53 @@
+# Push a tag like v0.2.0 and every Hearth on the stable channel updates itself.
+# Tags with a suffix (v0.3.0-beta.1) go to the beta channel.
+#
+# One-time setup:
+#   1. make keygen          → commit keys/update.pub, keep keys/update.key private
+#   2. Repo → Settings → Secrets → Actions → new secret HEARTH_UPDATE_KEY
+#      with the contents of keys/update.key
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: daemon/go.mod }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Pick channel
+        id: ch
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if [[ "$V" == *-* ]]; then echo "channel=beta" >> "$GITHUB_OUTPUT"; else echo "channel=stable" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Build and sign
+        env:
+          HEARTH_UPDATE_KEY: ${{ secrets.HEARTH_UPDATE_KEY }}
+        run: |
+          make release \
+            VERSION=${{ steps.ch.outputs.version }} \
+            CHANNEL=${{ steps.ch.outputs.channel }} \
+            FEED=https://github.com/${{ github.repository }}/releases/latest/download \
+            BASE=https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME} \
+            NOTES="$(git tag -l --format='%(contents:subject)' ${GITHUB_REF_NAME})"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FLAGS=""
+          [ "${{ steps.ch.outputs.channel }}" = beta ] && FLAGS="--prerelease"
+          gh release create "$GITHUB_REF_NAME" $FLAGS --generate-notes \
+            build/hearthd-amd64 build/hearthd-arm64 build/${{ steps.ch.outputs.channel }}.json

@@ -1,0 +1,5 @@
+build/
+*.tmp
+keys/update.key
+daemon/internal/web/dist/*
+!daemon/internal/web/dist/.keep

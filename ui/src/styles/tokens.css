@@ -1,0 +1,159 @@
+/* Hearth design tokens — see docs/ui/01-design-language.md.
+   Layout is designed at 1920x1080 where 1rem = 16px; everything scales with the screen. */
+@import '@fontsource-variable/inter';
+
+:root {
+  --bg: #0e0f12;
+  --surface: #17191e;
+  --surface-raised: #1f2229;
+  --line: #2a2e37;
+  --text: #f2f3f5;
+  --text-dim: #9097a3;
+  --accent: #7aa2ff;
+  --accent-ink: #0e0f12;
+  --danger: #ff6b6b;
+  --live: #ff4d4d;
+  --shadow: 0 1.25rem 2.5rem rgb(0 0 0 / 0.45);
+
+  --safe-x: 6rem;      /* 96px overscan-safe margin */
+  --safe-y: 3.375rem;  /* 54px */
+  --gap: 1.5rem;       /* 24px between cards */
+  --row-gap: 3rem;     /* 48px between rows */
+  --radius: 1rem;      /* 16px */
+  --dur: 180ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --focus-scale: 1.08;
+
+  color-scheme: dark;
+}
+
+[data-theme='light'] {
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --line: #dde0e6;
+  --text: #121418;
+  --text-dim: #5d6573;
+  --accent: #2f5fe0;
+  --accent-ink: #ffffff;
+  --shadow: 0 1.25rem 2.5rem rgb(20 30 60 / 0.18);
+  color-scheme: light;
+}
+
+[data-motion='reduced'] {
+  --dur: 0ms;
+  --focus-scale: 1;
+}
+
+html.tv {
+  font-size: calc(100vw / 120); /* 16px at 1920 wide, 32px at 4K */
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Inter Variable', Inter, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'cv11', 'ss01';
+}
+
+html.tv body {
+  overflow: hidden;
+  cursor: none;
+  user-select: none;
+}
+
+html.tv.mouse body {
+  cursor: default;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+/* The one focus style. Visible from the couch: 3px ring, 4px gap, slight lift. */
+.focusable {
+  outline: none;
+  transition:
+    transform var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease),
+    background-color var(--dur) var(--ease);
+}
+
+.focusable:focus-visible,
+.focusable:focus {
+  outline: none;
+  box-shadow:
+    0 0 0 0.25rem var(--bg),
+    0 0 0 0.4375rem var(--accent),
+    var(--shadow);
+}
+
+.lift:focus {
+  transform: scale(var(--focus-scale));
+  z-index: 2;
+}
+
+.screen-title {
+  font-size: 2.5rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+
+.row-title {
+  font-size: 1.75rem;
+  font-weight: 600;
+  margin: 0 0 1rem;
+}
+
+.dim {
+  color: var(--text-dim);
+}
+
+/* Pills used for chips, buttons and labels */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  height: 3.5rem;
+  padding: 0 1.75rem;
+  border-radius: 999px;
+  background: var(--surface-raised);
+  font-size: 1.375rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pill.primary {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.pill:focus {
+  background: var(--text);
+  color: var(--bg);
+}
+
+.pill.primary:focus {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur: 0ms;
+  }
+}
