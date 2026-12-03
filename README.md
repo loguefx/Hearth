@@ -9,7 +9,7 @@ store, casting, HDMI-CEC and over-the-air updates.
 | Milestone | What | State |
 |---|---|---|
 | **1 · Software** | TV interface, app store, Continue watching, phone remote, HDMI-CEC, Jellyfin + local playback, OTA app updates | **Built, runs in dev mode on a PC** |
-| 2 · Device images | Bootable USB/SD images: any x86_64 PC (BIOS/UEFI/Secure Boot) and Raspberry Pi 3/4/5; Wi-Fi setup; automatic OS updates | **In progress** |
+| 2 · Device images | Bootable USB/SD images: any x86_64 PC (BIOS/UEFI/Secure Boot) and Raspberry Pi 3/4/5; Wi-Fi setup; automatic OS updates | **Both images build. PC image verified in a VM (BIOS, UEFI, Secure Boot); Pi image boots to Hearth in emulation, needs a real Pi for the screen.** Display/sound/Bluetooth settings still to do |
 | 3 · Casting | YouTube cast, AirPlay, DLNA/UPnP, Jellyfin "Play on" receivers | Planned |
 | 4 · Polish | Native Jellyfin browsing, custom player overlay, layer-shell quick panel over apps | Planned |
 

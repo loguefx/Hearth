@@ -1,0 +1,35 @@
+# Every push and pull request: the daemon builds, vets and passes its tests, and the
+# TV interface type-checks and builds. Releases (release.yml) only run on tags.
+name: check
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: daemon/go.mod }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: ui/package-lock.json }
+
+      - name: Install UI dependencies
+        run: cd ui && npm ci --no-fund --no-audit
+
+      - name: Type-check UI
+        run: cd ui && npm run check
+
+      - name: Build (UI embedded in the daemon, both architectures)
+        run: make amd64 arm64
+
+      - name: Vet and test daemon
+        run: cd daemon && go vet ./... && go test ./...
+
+      - name: Shell scripts parse
+        run: |
+          for f in os/build.sh os/builder/*.sh; do bash -n "$f"; done
+          for f in os/overlay/*/usr/lib/hearth/*; do sh -n "$f"; done

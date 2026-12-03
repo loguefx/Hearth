@@ -3,7 +3,7 @@ FROM debian:trixie
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       mmdebstrap debian-archive-keyring ca-certificates curl gnupg sqv arch-test \
       fdisk dosfstools e2fsprogs rsync xz-utils util-linux mount \
-      qemu-system-x86 ovmf socat \
+      qemu-system-x86 qemu-system-modules-opengl libegl1 libopengl0 libgl1 libgl1-mesa-dri ovmf socat \
     && rm -rf /var/lib/apt/lists/*
 # Raspberry Pi archive key (for the Pi image's kernel, firmware, Chromium and Widevine),
 # taken from Raspberry Pi's current keyring package over HTTPS (the old standalone key file

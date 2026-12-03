@@ -39,6 +39,24 @@ Docker builds the images (no root on the host besides Docker itself). The Pi ima
 built with ARM64 emulation, which `build.sh` registers until the next reboot.
 Output lands in `build/images/`.
 
+## Testing an image without hardware
+
+```sh
+docker run --rm --privileged -v /dev:/dev -v "$PWD/build/images":/out -e GL=1 \
+  -p 7380:7380 -p 127.0.0.1:5900:5900 hearth-builder boot-test.sh /out/hearth-<ver>-x86_64.img uefi
+```
+
+- Modes: `bios`, `uefi`, `secureboot` (Secure Boot enforced, Microsoft keys, like a stock PC).
+- `GL=1` gives the VM a 3D GPU through the host's graphics. Use it: without it Chromium
+  falls back to software drawing, which in a VM is slow and only repaints on key presses.
+  With `GL=1` the screen is on VNC at `127.0.0.1:5900`.
+- Without `GL=1`: screenshots with `echo "screendump /out/shot.ppm" | socat - unix-connect:/tmp/qemu-monitor`
+  inside the container.
+- The system log goes to `build/images/serial-<mode>.log`. Hearth's web interface is on port 7380.
+- Changed files can be tried without rebuilding the image: mount a folder at `/override`
+  with `hearthd`, `sway.conf`, or a `rootfs/` tree laid out like the image.
+- No KVM on the host means everything is emulated and slow (about 20 s to the home screen).
+
 ## What's inside
 
 - **Debian 13 (trixie)** minimal base. Pi images add Raspberry Pi's kernel, firmware,
