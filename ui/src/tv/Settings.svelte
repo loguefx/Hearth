@@ -11,6 +11,7 @@
   let current = $state(section);
   let sys = $state<SystemInfo | null>(null);
   let devices = $state<{ id: string; name: string; lastSeen: string }[]>([]);
+  let tz = $state<{ zone: string; zones: string[]; canChange: boolean } | null>(null);
 
   const sections = [
     { id: 'display', label: 'Display' },
@@ -33,6 +34,7 @@
   $effect(() => {
     if (['network', 'about', 'remotes'].includes(current) && !sys) api.system().then((v) => (sys = v));
     if (current === 'remotes') api.devices().then((d) => (devices = d));
+    if (current === 'system' && !tz) api.timezone().then((v) => (tz = v));
   });
 
   const qr = $derived.by(() => {
@@ -48,6 +50,55 @@
   }
   function setCEC(patch: Record<string, unknown>) {
     return saveSettings({ cec: patch });
+  }
+
+  // "America/Argentina/Buenos_Aires" → region "America", place "Argentina · Buenos Aires"
+  const tzRegion = (z: string) => (z.includes('/') ? z.split('/')[0] : 'UTC');
+  const tzPlace = (z: string) => (z.includes('/') ? z.split('/').slice(1).join(' · ') : z).replaceAll('_', ' ');
+
+  // The everyday names, so most people don't scroll through ~150 places in "America".
+  const usCanada: [string, string][] = [
+    ['Eastern', 'America/New_York'],
+    ['Central', 'America/Chicago'],
+    ['Mountain', 'America/Denver'],
+    ['Mountain (Arizona)', 'America/Phoenix'],
+    ['Pacific', 'America/Los_Angeles'],
+    ['Alaska', 'America/Anchorage'],
+    ['Hawaii', 'Pacific/Honolulu'],
+    ['Atlantic', 'America/Halifax'],
+    ['Newfoundland', 'America/St_Johns'],
+  ];
+
+  function pickTimezone() {
+    const t = tz;
+    if (!t) return;
+    const regions = [...new Set(t.zones.map(tzRegion))];
+    const common = usCanada.filter(([, z]) => t.zones.includes(z));
+    ui.menu = {
+      title: 'Time zone',
+      items: [
+        ...(common.length
+          ? [{
+              label: 'United States & Canada',
+              run: () => {
+                ui.menu = { title: 'United States & Canada', items: common.map(([name, z]) => ({ label: name, run: () => chooseTimezone(z) })) };
+              },
+            }]
+          : []),
+        ...regions.map((region) => ({
+        label: region,
+        run: () => {
+          const zones = t.zones.filter((z) => tzRegion(z) === region);
+          if (zones.length === 1) return chooseTimezone(zones[0]);
+          ui.menu = { title: region, items: zones.map((z) => ({ label: tzPlace(z), run: () => chooseTimezone(z) })) };
+        },
+      })),
+      ],
+    };
+  }
+
+  async function chooseTimezone(zone: string) {
+    if ((await attempt(api.setTimezone(zone), "Couldn't change the time zone")) && tz) tz = { ...tz, zone };
   }
 
   function editText(title: string, value: string, done: (v: string) => void, secret = false, hint?: string) {
@@ -252,7 +303,15 @@
         <SettingRow label="Whole-system updates" detail="Kernel, browser and drivers update the same way once the USB image ships (Milestone 2): no re-flashing the stick." />
 
       {:else if current === 'system'}
-        <SettingRow navId="first-system" label="Restart" disabled={ui.state.dev} onclick={() => attempt(api.power('reboot'))} />
+        <SettingRow
+          navId="first-system"
+          label="Time zone"
+          value={tz ? tzPlace(tz.zone) : '…'}
+          detail={tz && !tz.canChange ? 'Follows your PC in dev mode.' : 'Set automatically when you pair a phone.'}
+          disabled={!tz?.canChange}
+          onclick={pickTimezone}
+        />
+        <SettingRow label="Restart" disabled={ui.state.dev} onclick={() => attempt(api.power('reboot'))} />
         <SettingRow label="Power off" disabled={ui.state.dev} onclick={() => attempt(api.power('poweroff'))} />
         <SettingRow label="Run setup again" onclick={async () => { await set({ setupDone: false }); await loadState(); }} />
 

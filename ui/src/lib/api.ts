@@ -208,5 +208,8 @@ export const api = {
   installUpdate: () => post<UpdateStatus>('/api/update/install'),
   hello: () => get<{ tvName: string; paired: boolean; theme: string }>('/api/hello'),
   pairStart: (name: string) => post<{ id: string }>('/api/pair/start', { name }),
-  pairFinish: (id: string, code: string) => post('/api/pair/finish', { id, code }),
+  pairFinish: (id: string, code: string) =>
+    post('/api/pair/finish', { id, code, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+  timezone: () => get<{ zone: string; zones: string[]; canChange: boolean }>('/api/timezone'),
+  setTimezone: (zone: string) => post('/api/timezone', { zone }),
 };

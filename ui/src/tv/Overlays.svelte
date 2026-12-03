@@ -180,6 +180,9 @@
     box-shadow: var(--shadow);
     display: grid;
     gap: 0.25rem;
+    max-height: 80vh;
+    overflow-y: auto;
+    scrollbar-width: none;
   }
   .mtitle {
     font-size: 1.25rem;

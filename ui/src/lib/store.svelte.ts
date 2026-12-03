@@ -71,13 +71,16 @@ export function goBack(): boolean {
 }
 
 export function goHome() {
+  // Keep the tile you were on: the one focused now if Home is already showing, else the
+  // one you left Home from.
+  const keep = ui.view.name === 'home' && !ui.stack.length ? currentFocusId() : ui.stack[0]?.focus;
   ui.menu = null;
   ui.prompt = null;
   ui.quick = false;
   ui.stack = [];
-  ui.focusId = undefined;
+  ui.focusId = keep;
   ui.view = { name: 'home' };
-  setTimeout(() => focusInitial(), 50);
+  setTimeout(() => focusInitial(keep), 50);
 }
 
 // --- feedback ---

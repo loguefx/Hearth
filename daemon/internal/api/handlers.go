@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"hearth/internal/catalog"
+	"hearth/internal/clock"
 	"hearth/internal/config"
 	"hearth/internal/input"
 	"hearth/internal/media"
@@ -836,7 +837,10 @@ func (s *Server) pairStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pairFinish(w http.ResponseWriter, r *http.Request) {
-	var req struct{ ID, Code string }
+	var req struct {
+		ID, Code string
+		TZ       string `json:"tz"` // the phone's time zone
+	}
 	if !readJSON(w, r, &req) {
 		return
 	}
@@ -844,6 +848,13 @@ func (s *Server) pairFinish(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		jsonErr(w, http.StatusForbidden, err.Error())
 		return
+	}
+	// A TV that's still on UTC takes the first paired phone's time zone, so the clock is
+	// right without asking (and without looking the location up online).
+	if !s.Dev && req.TZ != "" && clock.Unset() && clock.Valid(req.TZ) {
+		if err := clock.Set(req.TZ); err == nil {
+			s.Bus.Publish("timezone", req.TZ)
+		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: "sb_token", Value: token, Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: 400 * 24 * 3600})
@@ -892,6 +903,29 @@ func (s *Server) cecAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) system(w http.ResponseWriter, r *http.Request) { writeJSON(w, sysinfo.Get()) }
+
+func (s *Server) timezone(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{"zone": clock.Zone(), "zones": clock.Zones(), "canChange": !s.Dev})
+}
+
+func (s *Server) setTimezone(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Zone string `json:"zone"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if s.Dev {
+		jsonErr(w, http.StatusConflict, "the time zone follows your PC in dev mode")
+		return
+	}
+	if err := clock.Set(req.Zone); err != nil {
+		jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.Bus.Publish("timezone", req.Zone)
+	ok(w)
+}
 
 func (s *Server) power(w http.ResponseWriter, r *http.Request) {
 	var req struct {

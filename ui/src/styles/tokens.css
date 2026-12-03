@@ -83,12 +83,13 @@ button {
   cursor: pointer;
 }
 
-/* The one focus style. Visible from the couch: 3px ring, 4px gap, slight lift. */
+/* The one focus style. Visible from the couch: 3px ring, 4px gap, slight lift.
+   The ring appears instantly (only the lift animates): animating box-shadow repaints every
+   frame, which is slow on small GPUs and can stall when Hearth comes back from an app. */
 .focusable {
   outline: none;
   transition:
     transform var(--dur) var(--ease),
-    box-shadow var(--dur) var(--ease),
     background-color var(--dur) var(--ease);
 }
 

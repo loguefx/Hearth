@@ -18,6 +18,7 @@
   // After every view change, put focus where it was (or on the view's default).
   $effect(() => {
     void ui.view;
+    void ui.state?.settings.setupDone;
     tick().then(() => setTimeout(() => focusInitial(ui.focusId), 0));
   });
 

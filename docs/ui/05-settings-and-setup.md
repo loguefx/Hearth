@@ -79,7 +79,7 @@ Settings is a two-pane layout: categories on the left and options on the right.
 | Apps | Installed apps, storage used, store sources |
 | Privacy | Clear watch history, per-app data reset, analytics: **none collected** (stated plainly) |
 | Updates | Check / install, install automatically (default on), channel (stable/beta), current version. See [../updates.md](../updates.md) |
-| System | Install to internal disk, restart, power off, run setup again, factory reset |
+| System | Time zone (set automatically from the first paired phone), install to internal disk, restart, power off, run setup again, factory reset |
 | About | Device, hardware tier (★★★), what decodes in hardware, version |
 
 ## HDMI-CEC
