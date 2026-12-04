@@ -222,7 +222,8 @@ else
   mkdir -p $FW/slot-a
   mv $FW/kernel8.img $FW/initramfs8 $FW/*.dtb $FW/slot-a/
   [ -d $FW/overlays ] && mv $FW/overlays $FW/slot-a/
-  echo "console=tty3 root=LABEL=hearth-a rootfstype=ext4 fsck.repair=yes rootwait quiet loglevel=3 vt.global_cursor_default=0 logo.nologo cfg80211.ieee80211_regdom=US splash plymouth.ignore-serial-consoles panic=10 hearth.slot=a" \
+  # PARTUUID (not LABEL): the kernel finds it even without an initramfs.
+  echo "console=tty3 root=PARTUUID=$PARTUUID-02 rootfstype=ext4 fsck.repair=yes rootwait quiet loglevel=3 vt.global_cursor_default=0 logo.nologo cfg80211.ieee80211_regdom=US splash plymouth.ignore-serial-consoles panic=10 hearth.slot=a" \
     > $FW/slot-a/cmdline.txt
   rm -f $FW/cmdline.txt
   sed -i '0,/^arm_64bit=1/s//arm_64bit=1\n# The system slot to boot (A or B).\nos_prefix=slot-a\//' $FW/config.txt

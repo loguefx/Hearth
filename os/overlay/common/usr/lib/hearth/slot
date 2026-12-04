@@ -89,7 +89,12 @@ prepare() {
     rm -rf "$fw.new"; mkdir -p "$fw.new"
     cp -a "$mnt"/boot/firmware/kernel8.img "$mnt"/boot/firmware/initramfs8 "$mnt"/boot/firmware/*.dtb "$fw.new/"
     cp -a "$mnt/boot/firmware/overlays" "$fw.new/"
-    sed "s|root=[^ ]*|root=LABEL=hearth-$to|; s|hearth\.slot=[ab]|hearth.slot=$to|" /boot/firmware/slot-"$(current)"/cmdline.txt > "$fw.new/cmdline.txt"
+    # root by PARTUUID (works with or without the initramfs): <disk id>-<partition number>.
+    local ptuuid partn
+    ptuuid=$(blkid -s PTUUID -o value "/dev/$(lsblk -no PKNAME "$dev" | head -1)")
+    partn=$(cat "/sys/class/block/$(basename "$dev")/partition")
+    sed "s|root=[^ ]*|root=PARTUUID=$ptuuid-$(printf %02x "$partn")|; s|hearth\.slot=[ab]|hearth.slot=$to|" \
+      /boot/firmware/slot-"$(current)"/cmdline.txt > "$fw.new/cmdline.txt"
     rm -rf "$fw"; mv "$fw.new" "$fw"
   fi
   umount -R "$mnt"; trap - EXIT
