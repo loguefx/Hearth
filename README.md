@@ -24,8 +24,10 @@ Flash with Raspberry Pi Imager or balenaEtcher. Details: [docs/hardware-and-boot
 
 ## Run it on your PC (dev mode)
 
-Requirements: Go 1.24+, Node 20+, `mpv` (for Jellyfin/local playback). Chromium is
-recommended for opening apps (Firefox works as a fallback without watch tracking).
+Requirements: Go 1.24+, Node 20+, `mpv` (Jellyfin/local playback) and Chromium (streaming
+apps open in it as frameless app windows, like on the device). Without Chromium, dev mode
+falls back to Firefox tabs with no TV user agent or watch tracking; the device images
+always include Chromium and the build fails if it's missing.
 
 ```sh
 make dev                 # builds everything, runs on http://127.0.0.1:7300

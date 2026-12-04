@@ -217,6 +217,19 @@ export function action(a: string) {
   }
 }
 
+// Text typed on a real keyboard: the newest on-screen keyboard gets first say over each key.
+type Typer = (e: KeyboardEvent) => boolean;
+const typers: Typer[] = [];
+
+/** Take physical key presses (return true when used). Returns an unregister function. */
+export function onTyping(fn: Typer): () => void {
+  typers.push(fn);
+  return () => {
+    const i = typers.lastIndexOf(fn);
+    if (i >= 0) typers.splice(i, 1);
+  };
+}
+
 export function installKeyboard(onHome: () => void, onMenu: () => void) {
   const html = document.documentElement;
   addEventListener('mousemove', () => html.classList.add('mouse'), { passive: true });
@@ -227,6 +240,10 @@ export function installKeyboard(onHome: () => void, onMenu: () => void) {
       html.classList.remove('mouse');
       const el = document.activeElement as HTMLElement | null;
       const typing = isTextField(el);
+      if (!typing && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing && typers.at(-1)?.(e)) {
+        e.preventDefault();
+        return;
+      }
       switch (e.key) {
         case 'ArrowUp':
         case 'ArrowDown':

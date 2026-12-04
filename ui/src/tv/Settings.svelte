@@ -1,6 +1,6 @@
 <script lang="ts">
   import qrcode from 'qrcode-generator';
-  import { api, type SystemInfo } from '../lib/api';
+  import { api, type BtDevice, type BtStatus, type DisplayStatus, type SoundOutput, type SoundStatus, type SystemInfo } from '../lib/api';
   import { focusInitial } from '../lib/nav';
   import { connectJellyfin } from '../lib/jellyfin';
   import { pickZone, tzName, type TZInfo } from '../lib/timezone';
@@ -14,10 +14,14 @@
   let sys = $state<SystemInfo | null>(null);
   let devices = $state<{ id: string; name: string; lastSeen: string }[]>([]);
   let tz = $state<TZInfo | null>(null);
+  let snd = $state<SoundStatus | null>(null);
+  let disp = $state<DisplayStatus | null>(null);
+  let bt = $state<BtStatus | null>(null);
 
   const sections = [
     { id: 'display', label: 'Display' },
     { id: 'sound', label: 'Sound' },
+    { id: 'bluetooth', label: 'Bluetooth' },
     { id: 'network', label: 'Network' },
     { id: 'casting', label: 'Casting' },
     { id: 'cec', label: 'HDMI-CEC' },
@@ -37,7 +41,114 @@
     if (['network', 'about', 'remotes'].includes(current) && !sys) api.system().then((v) => (sys = v));
     if (current === 'remotes') api.devices().then((d) => (devices = d));
     if (current === 'system' && !tz) api.timezone().then((v) => (tz = v));
+    if (current === 'sound') api.sound().then((v) => (snd = v)).catch(() => {});
+    if (current === 'display' && !disp) api.display().then((v) => (disp = v)).catch(() => {});
+    if (current === 'bluetooth') api.bluetooth().then((v) => (bt = v)).catch(() => {});
   });
+
+  // --- display ---
+  const dispValue = $derived.by(() => {
+    if (!disp) return '…';
+    const cur = disp.modes.find((m) => m.current)?.label ?? '';
+    return disp.auto ? `Automatic${cur ? ' · ' + cur : ''}` : cur;
+  });
+  function pickResolution() {
+    const d = disp;
+    if (!d?.available) return;
+    const prev = d.auto ? '' : (d.current ?? '');
+    const mark = (on: boolean) => (on ? '✓  ' : '');
+    ui.menu = {
+      title: 'Resolution',
+      items: [
+        { label: mark(d.auto) + 'Automatic (best for this TV)', run: () => tryMode('', prev) },
+        ...d.modes.map((m) => ({ label: mark(!d.auto && m.current) + m.label, run: () => tryMode(m.id, prev) })),
+      ],
+    };
+  }
+  // Switch, then ask; anything but "Keep" (including doing nothing for 15 s, e.g. because
+  // the TV shows a black screen) goes back.
+  async function tryMode(mode: string, prev: string) {
+    const r = await attempt(api.setDisplay(mode, false), "Couldn't change the resolution");
+    if (!r) return;
+    disp = r;
+    let left = 15;
+    let decided = false;
+    const finish = async (keep: boolean) => {
+      if (decided) return;
+      decided = true;
+      clearInterval(timer);
+      if (ui.menu?.items === menu.items) ui.menu = null;
+      const v = await attempt(api.setDisplay(keep ? mode : prev, true), "Couldn't change the resolution");
+      if (v) disp = v;
+      if (!keep) toast('Went back to the previous resolution');
+    };
+    const menu = {
+      title: `Keep this resolution? Going back in ${left} s`,
+      items: [
+        { label: 'Keep', run: () => finish(true) },
+        { label: 'Go back', run: () => finish(false) },
+      ],
+    };
+    setTimeout(() => (ui.menu = menu), 0);
+    const timer = setInterval(() => {
+      left--;
+      if (ui.menu && ui.menu.items === menu.items) ui.menu.title = `Keep this resolution? Going back in ${left} s`;
+      else if (!decided && left < 14) return finish(false); // menu closed with Back
+      if (left <= 0) finish(false);
+    }, 1000);
+  }
+
+  // --- sound ---
+  async function vol(delta: number) {
+    if (!snd) return;
+    const v = Math.max(0, Math.min(100, (snd.muted ? 0 : snd.volume) + delta));
+    snd = { ...snd, volume: v, muted: false };
+    const r = await api.setSound({ volume: v }).catch(() => null);
+    if (r) snd = r;
+  }
+  async function mute() {
+    if (!snd) return;
+    const r = await attempt(api.setSound({ muted: !snd.muted }));
+    if (r) snd = r;
+  }
+  async function setOutput(o: SoundOutput) {
+    if (o.current) return;
+    const r = await attempt(api.setSound({ output: o.id }), `Couldn't switch to ${o.name}`);
+    if (r) {
+      snd = r;
+      toast(`Sound: ${o.name}`, undefined, '♪');
+    }
+  }
+
+  // --- Bluetooth ---
+  const btPaired = $derived(bt?.devices.filter((d) => d.paired) ?? []);
+  const btNearby = $derived(bt?.devices.filter((d) => !d.paired) ?? []);
+  const kindLabel: Record<BtDevice['kind'], string> = {
+    audio: 'Headphones / speaker', remote: 'Remote', keyboard: 'Keyboard', gamepad: 'Game controller', phone: 'Phone', other: 'Device',
+  };
+  $effect(() => {
+    if (current !== 'bluetooth' || !bt?.scanning) return;
+    const t = setInterval(() => api.bluetooth().then((v) => (bt = v)).catch(() => {}), 2000);
+    return () => clearInterval(t);
+  });
+  async function btDo(action: 'scan' | 'pair' | 'connect' | 'disconnect' | 'forget' | 'power', d?: BtDevice, on = false) {
+    const r = await attempt(api.btAction(action, d?.address ?? '', on), d ? `Couldn't ${action} ${d.name}` : 'Bluetooth error');
+    if (r) bt = r;
+    return r;
+  }
+  async function btPair(d: BtDevice) {
+    toast(`Pairing with ${d.name}…`, 'Keep it in pairing mode.', '⋯');
+    if (await btDo('pair', d)) toast(`${d.name} connected`, undefined, '✓');
+  }
+  function btMenu(d: BtDevice) {
+    ui.menu = {
+      title: d.name,
+      items: [
+        d.connected ? { label: 'Disconnect', run: () => void btDo('disconnect', d) } : { label: 'Connect', run: () => void btDo('connect', d) },
+        { label: 'Forget this device', danger: true, run: () => void btDo('forget', d) },
+      ],
+    };
+  }
 
   const qr = $derived.by(() => {
     if (!ui.state?.remoteUrl) return '';
@@ -127,11 +238,53 @@
         <SettingRow navId="first-display" label="Theme" value={s.theme === 'dark' ? 'Dark' : 'Light'} onclick={() => set({ theme: s.theme === 'dark' ? 'light' : 'dark' })} />
         <SettingRow label="Reduce motion" detail="Simple fades instead of zooms and slides. Turns on automatically on slower hardware." toggle={s.reduceMotion} onclick={() => set({ reduceMotion: !s.reduceMotion })} />
         <SettingRow label="Navigation sound" detail="A soft click when moving between items." toggle={s.navSound} onclick={() => set({ navSound: !s.navSound })} />
-        <SettingRow label="Resolution" value={ui.state.mode === 'sway' ? 'Auto' : 'Managed by your desktop'} detail={ui.state.mode === 'sway' ? 'Uses the best mode your TV offers.' : undefined} />
+        <SettingRow label="Resolution" value={ui.state.mode === 'sway' ? dispValue : 'Managed by your desktop'} detail={ui.state.mode === 'sway' ? (disp?.screen ? `Connected to ${disp.screen}.` : 'Automatic uses the best mode your TV offers.') : undefined} onclick={ui.state.mode === 'sway' ? pickResolution : undefined} />
 
       {:else if current === 'sound'}
-        <SettingRow navId="first-sound" label="Volume buttons control" value={s.cec.volumeViaTV ? 'TV / receiver (CEC)' : 'This device'} onclick={() => setCEC({ volumeViaTV: !s.cec.volumeViaTV })} />
-        <SettingRow label="Audio output" value="Automatic" detail="Sound goes to your TV or receiver over HDMI." />
+        {#if snd?.available}
+          <div class="volume" data-nav-row>
+            <span class="vlabel">Volume</span>
+            <button class="vbtn focusable" data-nav data-nav-id="first-sound" onclick={() => vol(-5)} aria-label="Quieter">−</button>
+            <span class="vbar"><span style="width: {snd.muted ? 0 : snd.volume}%"></span></span>
+            <button class="vbtn focusable" data-nav data-nav-id="vol-up" onclick={() => vol(5)} aria-label="Louder">+</button>
+            <span class="vval">{snd.muted ? 'Muted' : snd.volume + '%'}</span>
+            <button class="vbtn wide focusable" data-nav data-nav-id="vol-mute" onclick={mute}>{snd.muted ? 'Unmute' : 'Mute'}</button>
+          </div>
+          <p class="note dim">Sound comes out of</p>
+          {#each snd.outputs as o (o.id)}
+            <SettingRow navId={'out-' + o.id} label={o.name} detail={o.detail} value={o.current ? '✓ In use' : ''} onclick={() => setOutput(o)} />
+          {/each}
+          {#if !snd.outputs.length}<p class="note dim">No sound outputs found. Check the HDMI cable, or pair Bluetooth headphones.</p>{/if}
+        {:else}
+          <SettingRow navId="first-sound" label="Audio output" value={snd ? 'Not available' : '…'} detail="Sound goes to your TV or receiver over HDMI." />
+        {/if}
+        <SettingRow label="Volume buttons control" value={s.cec.volumeViaTV ? 'TV / receiver (CEC)' : 'This device'} detail="Which volume the remote's volume buttons change." onclick={() => setCEC({ volumeViaTV: !s.cec.volumeViaTV })} />
+
+      {:else if current === 'bluetooth'}
+        {#if !bt}
+          <p class="note dim">Checking Bluetooth…</p>
+        {:else if !bt.available}
+          <div class="status">
+            <span class="dot"></span>
+            <div>
+              <p class="st-title">No Bluetooth adapter</p>
+              <p class="dim st-detail">{bt.message}</p>
+            </div>
+          </div>
+          <SettingRow navId="first-bluetooth" label="Check again" onclick={() => api.bluetooth().then((v) => (bt = v))} />
+        {:else}
+          <SettingRow navId="first-bluetooth" label="Bluetooth" toggle={bt.powered} onclick={() => btDo('power', undefined, !bt?.powered)} />
+          <SettingRow label={bt.scanning ? 'Looking for devices…' : 'Pair a new device'} detail="Put your remote, game controller, headphones or speaker in pairing mode, then choose it below." disabled={!bt.powered || bt.scanning} onclick={() => btDo('scan')} />
+          {#if btPaired.length}<p class="note dim">Your devices</p>{/if}
+          {#each btPaired as d (d.address)}
+            <SettingRow navId={'bt-' + d.address} label={d.name} detail={kindLabel[d.kind] + (d.battery ? ` · battery ${d.battery}%` : '')} value={d.connected ? 'Connected' : 'Not connected'} onclick={() => btMenu(d)} />
+          {/each}
+          {#if btNearby.length}<p class="note dim">Nearby</p>{/if}
+          {#each btNearby as d (d.address)}
+            <SettingRow navId={'bt-' + d.address} label={d.name} detail={kindLabel[d.kind]} value="Pair" onclick={() => btPair(d)} />
+          {/each}
+          {#if bt.scanning && !btNearby.length}<p class="note dim">Nothing found yet…</p>{/if}
+        {/if}
 
       {:else if current === 'network'}
         <SettingRow navId="first-network" label="Addresses" value={sys?.addresses?.join(', ') || '…'} onclick={() => api.system().then((v) => (sys = v))} />
@@ -183,7 +336,7 @@
         {#each devices as d}
           <SettingRow label={d.name} detail={'Paired phone · last used ' + new Date(d.lastSeen).toLocaleDateString()} value="Remove" onclick={async () => { await api.removeDevice(d.id); devices = await api.devices(); }} />
         {/each}
-        <SettingRow label="Bluetooth remotes and gamepads" detail="Pairing comes in a later update. USB and 2.4 GHz remotes work now." />
+        <SettingRow label="Bluetooth remotes and game controllers" value="Bluetooth" onclick={() => { current = 'bluetooth'; setTimeout(() => focusInitial('first-bluetooth'), 30); }} />
 
       {:else if current === 'media'}
         {#if ui.state.jellyfin.connected}
@@ -357,5 +510,56 @@
     width: 100%;
     height: 100%;
     display: block;
+  }
+  .volume {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 1rem 1.5rem;
+    margin-bottom: 0.5rem;
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+  .vlabel {
+    font-size: 1.375rem;
+    font-weight: 500;
+    margin-right: auto;
+  }
+  .vbtn {
+    min-width: 3rem;
+    height: 3rem;
+    border-radius: 999px;
+    background: var(--surface-raised);
+    font-size: 1.5rem;
+    font-weight: 600;
+    display: grid;
+    place-items: center;
+  }
+  .vbtn.wide {
+    padding: 0 1.25rem;
+    font-size: 1.125rem;
+  }
+  .vbtn:focus {
+    background: var(--text);
+    color: var(--bg);
+  }
+  .vbar {
+    width: 16rem;
+    height: 0.5rem;
+    border-radius: 1rem;
+    background: rgb(255 255 255 / 0.15);
+    overflow: hidden;
+  }
+  .vbar span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transition: width 120ms var(--ease);
+  }
+  .vval {
+    width: 4.5rem;
+    font-size: 1.25rem;
+    color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
   }
 </style>

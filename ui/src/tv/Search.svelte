@@ -53,7 +53,7 @@
   <div class="body">
     <div class="left">
       <Keyboard bind:value={query} />
-      <p class="hint dim"><Icon name="phone" size="1.25rem" /> Or type on your phone: <b>{ui.state?.remoteUrl ?? ''}</b></p>
+      <p class="hint dim"><Icon name="phone" size="1.25rem" /> Or type on a keyboard, or on your phone: <b>{ui.state?.remoteUrl ?? ''}</b></p>
     </div>
 
     <div class="results">

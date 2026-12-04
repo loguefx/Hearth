@@ -1,0 +1,31 @@
+# Hearth boot screen. splash.png is also sway's background, so the hand-over from boot to
+# the TV interface shows the same picture throughout (minus these dots).
+W = Window.GetWidth();
+H = Window.GetHeight();
+Window.SetBackgroundTopColor(0.055, 0.059, 0.071);
+Window.SetBackgroundBottomColor(0.055, 0.059, 0.071);
+
+bg = Sprite(Image("splash.png").Scale(W, H));
+bg.SetPosition(0, 0, 0);
+
+u = H / 1080;
+dot = Image("dot.png").Scale(14 * u, 14 * u);
+for (i = 0; i < 3; i++) {
+  dots[i] = Sprite(dot);
+  dots[i].SetPosition(W / 2 + (i - 1) * 28 * u - 7 * u, H / 2 + 170 * u, 1);
+  dots[i].SetOpacity(0.25);
+}
+
+t = 0;
+fun refresh() {
+  t++;
+  for (i = 0; i < 3; i++) {
+    a = Math.Sin(t / 50 * 6.283 - i * 0.9);
+    dots[i].SetOpacity(0.2 + 0.8 * (a * 0.5 + 0.5));
+  }
+}
+Plymouth.SetRefreshFunction(refresh);
+
+# Boot messages stay hidden; this is a TV.
+fun message(text) {}
+Plymouth.SetMessageFunction(message);

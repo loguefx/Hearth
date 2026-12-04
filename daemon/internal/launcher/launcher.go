@@ -56,11 +56,15 @@ func New(log *slog.Logger, mode, dataDir, extDir string) *Launcher {
 		MaxRunning: func() int { return 2 },
 	}
 	l.browser, l.browserIsChromium = findBrowser()
+	if mode == "sway" && !l.browserIsChromium {
+		// On the TV, apps must be frameless Chromium windows; never fall back to a desktop browser.
+		l.browser = ""
+	}
 	if f := os.Getenv("HEARTH_CHROMIUM_FLAGS"); f != "" {
 		l.extraFlags = strings.Fields(f)
 	}
 	if l.browser == "" {
-		l.log.Warn("no browser found; web apps cannot open (install chromium)")
+		l.log.Error("chromium not found: streaming apps can't open (install chromium)")
 	} else if !l.browserIsChromium {
 		l.log.Warn("chromium not found, using fallback browser: no watch tracking, no TV user agent", "browser", l.browser)
 	}
@@ -108,7 +112,7 @@ func (l *Launcher) Open(app catalog.App, url string) error {
 		cmd = exec.Command(app.Command[0], app.Command[1:]...)
 	case url != "":
 		if l.browser == "" {
-			return fmt.Errorf("no browser installed")
+			return fmt.Errorf("Chromium is missing, so %s can't open", app.Name)
 		}
 		cmd = exec.Command(l.browser, l.browserArgs(app, url)...)
 	default:

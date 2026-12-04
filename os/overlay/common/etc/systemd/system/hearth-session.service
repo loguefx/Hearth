@@ -1,8 +1,10 @@
 # The TV screen: sway (a minimal Wayland compositor) as the "hearth" user on tty1.
 [Unit]
 Description=Hearth kiosk session
-After=systemd-user-sessions.service systemd-logind.service
-Conflicts=getty@tty1.service
+After=systemd-user-sessions.service systemd-logind.service plymouth-start.service
+# Like a display manager: take over from the boot screen ourselves (keeping its last frame
+# on screen) instead of letting plymouth-quit blank it first.
+Conflicts=getty@tty1.service plymouth-quit.service
 
 [Service]
 User=hearth
@@ -17,6 +19,7 @@ StandardError=journal
 UtmpIdentifier=tty1
 UtmpMode=user
 Environment=XDG_SESSION_TYPE=wayland
+ExecStartPre=+-/usr/bin/plymouth quit --retain-splash
 ExecStart=/usr/bin/sway --unsupported-gpu -c /etc/hearth/sway.conf
 Restart=always
 RestartSec=2

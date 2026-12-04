@@ -230,6 +230,9 @@ export function connectEvents() {
         goHome();
         loadContinue();
         break;
+      case 'notice':
+        toast(ev.data.title, ev.data.detail || undefined, '▶');
+        break;
       case 'quickpanel':
         ui.quick = true;
         break;

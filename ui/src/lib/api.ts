@@ -87,6 +87,50 @@ export interface AppInfo {
   note?: string;
 }
 
+export interface SoundOutput {
+  id: string;
+  name: string;
+  detail?: string;
+  current: boolean;
+}
+export interface SoundStatus {
+  available: boolean;
+  outputs: SoundOutput[];
+  volume: number;
+  muted: boolean;
+}
+export interface DisplayMode {
+  id: string;
+  width: number;
+  height: number;
+  refresh: number;
+  label: string;
+  current: boolean;
+}
+export interface DisplayStatus {
+  available: boolean;
+  output?: string;
+  screen?: string;
+  modes: DisplayMode[];
+  current?: string;
+  auto: boolean;
+}
+export interface BtDevice {
+  address: string;
+  name: string;
+  kind: 'audio' | 'remote' | 'keyboard' | 'gamepad' | 'phone' | 'other';
+  paired: boolean;
+  connected: boolean;
+  battery?: number;
+}
+export interface BtStatus {
+  available: boolean;
+  powered: boolean;
+  scanning: boolean;
+  devices: BtDevice[];
+  message?: string;
+}
+
 export interface Tile {
   id: string;
   appId: string;
@@ -215,6 +259,13 @@ export const api = {
   install: (id: string) => post('/api/apps/install', { id }),
   uninstall: (id: string) => post('/api/apps/uninstall', { id }),
   signOut: (id: string) => post('/api/apps/signout', { id }),
+  sound: () => get<SoundStatus>('/api/sound'),
+  setSound: (patch: { output?: string; volume?: number; muted?: boolean }) => post<SoundStatus>('/api/sound', patch),
+  display: () => get<DisplayStatus>('/api/display'),
+  setDisplay: (mode: string, keep: boolean) => post<DisplayStatus>('/api/display', { mode, keep }),
+  bluetooth: () => get<BtStatus>('/api/bluetooth'),
+  btAction: (action: 'scan' | 'pair' | 'connect' | 'disconnect' | 'forget' | 'power', address = '', on = false) =>
+    post<BtStatus>('/api/bluetooth', { action, address, on }),
   order: (ids: string[]) => post('/api/apps/order', { ids }),
   open: (id: string, url?: string) => post('/api/apps/open', { id, url }),
   continue: () => get<Tile[]>('/api/continue'),

@@ -19,9 +19,9 @@ COMMON=(
   systemd systemd-sysv systemd-timesyncd systemd-resolved dbus dbus-user-session libpam-systemd udev kmod
   login passwd procps iproute2 ca-certificates curl tzdata
   network-manager wpasupplicant iw wireless-regdb avahi-daemon libnss-mdns
-  sway polkitd
+  sway swaybg polkitd plymouth
   chromium mpv v4l-utils inputattach
-  pipewire pipewire-pulse wireplumber
+  pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth bluez
   fonts-noto-core fonts-noto-color-emoji fonts-inter
   libgl1-mesa-dri mesa-va-drivers
   unattended-upgrades cloud-guest-utils e2fsprogs zram-tools initramfs-tools
@@ -42,7 +42,7 @@ case $TARGET in
   rpi)
     ARCH=arm64
     PKGS=("${COMMON[@]}"
-      raspi-firmware linux-image-rpi-v8 firmware-brcm80211 bluez-firmware
+      raspi-firmware linux-image-rpi-v8 firmware-brcm80211 bluez-firmware pi-bluetooth
       raspberrypi-archive-keyring libwidevinecdm0)
     SOURCES=("deb $DEB $SUITE $COMP" "deb $DEB $SUITE-updates $COMP"
              "deb http://security.debian.org/debian-security $SUITE-security $COMP"
@@ -76,8 +76,12 @@ install -D -m 0755 "$SRC/build/hearthd-$ARCH" "$ROOT/opt/hearth/bin/hearthd"
 cat > "$ROOT/tmp/setup.sh" <<'SETUP'
 set -eux
 export DEBIAN_FRONTEND=noninteractive
+# Streaming services open in Chromium and Jellyfin plays in mpv: never ship an image without them.
+for c in chromium mpv; do command -v $c >/dev/null || { echo "ERROR: $c is missing from the image" >&2; exit 1; }; done
+apt-mark manual chromium mpv >/dev/null
 for g in render input video audio netdev; do getent group $g >/dev/null || groupadd -r $g; done
-useradd -m -u 1000 -s /bin/bash -G video,render,input,audio,netdev hearth
+getent group bluetooth >/dev/null || groupadd -r bluetooth
+useradd -m -u 1000 -s /bin/bash -G video,render,input,audio,netdev,bluetooth hearth
 passwd -l hearth
 mkdir -p /var/lib/hearth
 chown -R hearth:hearth /opt/hearth /var/lib/hearth
@@ -89,6 +93,10 @@ systemctl enable hearth-session.service hearthd.service hearth-firstboot.service
   zramswap.service unattended-upgrades.service
 [ -f /etc/systemd/system/hearth-widevine.timer ] && systemctl enable hearth-widevine.timer
 systemctl set-default graphical.target
+# Boot screen: Hearth's logo from the bootloader until the TV interface is up.
+plymouth-set-default-theme hearth
+update-initramfs -u -k all
+systemctl enable bluetooth.service
 systemctl mask getty@tty1.service
 : > /etc/machine-id
 rm -f /var/lib/dbus/machine-id
@@ -161,7 +169,7 @@ else
   mkdir -p /mnt/hearth/boot/firmware
   mount "$BOOTP" /mnt/hearth/boot/firmware
   cp -r --no-preserve=ownership,mode "$ROOT/boot/firmware/." /mnt/hearth/boot/firmware/
-  echo "console=tty3 root=PARTUUID=$PARTUUID-02 rootfstype=ext4 fsck.repair=yes rootwait quiet loglevel=3 vt.global_cursor_default=0 logo.nologo cfg80211.ieee80211_regdom=US" \
+  echo "console=tty3 root=PARTUUID=$PARTUUID-02 rootfstype=ext4 fsck.repair=yes rootwait quiet loglevel=3 vt.global_cursor_default=0 logo.nologo cfg80211.ieee80211_regdom=US splash plymouth.ignore-serial-consoles" \
     > /mnt/hearth/boot/firmware/cmdline.txt
   cat > /mnt/hearth/etc/fstab <<FSTAB
 PARTUUID=$PARTUUID-02  /              ext4  defaults,noatime,commit=60  0 1

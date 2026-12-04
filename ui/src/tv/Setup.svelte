@@ -104,7 +104,7 @@
     <p class="lead dim">Phones see this name when they cast or pair.</p>
     {#if typing}
       <div class="field">{name}<span class="caret"></span></div>
-      <Keyboard bind:value={name} onenter={next} />
+      <Keyboard bind:value={name} onenter={next} autocap />
     {:else}
       <div class="chips" data-nav-row>
         {#each names as n, i}

@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Hearth
+Description=Hearth boot screen: the logo with three pulsing dots
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/hearth
+ScriptFile=/usr/share/plymouth/themes/hearth/hearth.script

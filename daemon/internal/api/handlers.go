@@ -72,7 +72,8 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal(patch, st); err != nil {
 			return err
 		}
-		st.Jellyfin = jf // only changed through login/logout
+		st.Jellyfin = jf            // only changed through login/logout
+		st.Display = before.Display // only changed through /api/display (with "keep this?")
 		st.TVName = strings.TrimSpace(st.TVName)
 		if st.TVName == "" {
 			st.TVName = "Hearth"
@@ -537,14 +538,22 @@ func (s *Server) watchClear(w http.ResponseWriter, r *http.Request) {
 // --- playback ---------------------------------------------------------------------
 
 func (s *Server) playJellyfin(id string, restart bool) error {
+	if restart {
+		return s.playJellyfinAt(id, 0, true)
+	}
+	return s.playJellyfinAt(id, 0, false)
+}
+
+// playJellyfinAt plays from start seconds, or from the saved position when !hasStart.
+func (s *Server) playJellyfinAt(id string, startAt float64, hasStart bool) error {
 	ctx := context.Background()
 	it, err := s.Jellyfin.Playable(ctx, id)
 	if err != nil {
 		return err
 	}
 	start := it.Position()
-	if restart {
-		start = 0
+	if hasStart {
+		start = startAt
 	}
 	title := it.Name
 	if it.SeriesName != "" {

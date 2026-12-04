@@ -33,6 +33,7 @@ type Server struct {
 	Log      *slog.Logger
 	Version  string
 	Dev      bool
+	LANShell bool // dev only: other PCs on the network get the TV interface too
 	Port     string
 	UI       fs.FS
 	Settings *config.Store
@@ -126,6 +127,12 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/system/power", s.power)
 	api.HandleFunc("GET /api/timezone", s.timezone)
 	api.HandleFunc("POST /api/timezone", s.setTimezone)
+	api.HandleFunc("GET /api/sound", s.sound)
+	api.HandleFunc("POST /api/sound", s.setSound)
+	api.HandleFunc("GET /api/display", s.display)
+	api.HandleFunc("POST /api/display", s.setDisplay)
+	api.HandleFunc("GET /api/bluetooth", s.bluetoothStatus)
+	api.HandleFunc("POST /api/bluetooth", s.bluetoothAction)
 	api.HandleFunc("GET /api/wifi", s.wifiList)
 	api.HandleFunc("POST /api/wifi/connect", s.wifiConnect)
 	api.HandleFunc("GET /api/update", s.updateStatus)
@@ -177,6 +184,9 @@ func isLoopback(r *http.Request) bool {
 
 // isLocalShell: a loopback request whose Host header is a loopback name (blocks DNS rebinding).
 func (s *Server) isLocalShell(r *http.Request) bool {
+	if s.Dev && s.LANShell {
+		return true // dev testing from another PC (-lan-shell): no pairing at all
+	}
 	if !isLoopback(r) {
 		return false
 	}

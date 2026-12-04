@@ -41,6 +41,9 @@ type Player struct {
 	cmd  *exec.Cmd
 	sock string
 	gen  int
+	// The last start, so a double press (or impatient clicks while mpv opens) doesn't restart it.
+	lastURL   string
+	lastStart time.Time
 }
 
 func New(log *slog.Logger, runDir string, fullscreen bool) *Player {
@@ -59,6 +62,13 @@ func (p *Player) Playing() bool {
 func (p *Player) Play(req Request) error {
 	if !Available() {
 		return fmt.Errorf("mpv is not installed")
+	}
+	p.mu.Lock()
+	repeat := p.cmd != nil && req.URL == p.lastURL && time.Since(p.lastStart) < 3*time.Second
+	p.lastURL, p.lastStart = req.URL, time.Now()
+	p.mu.Unlock()
+	if repeat {
+		return nil // already starting this one
 	}
 	p.Stop()
 	if err := os.MkdirAll(p.runDir, 0o700); err != nil {

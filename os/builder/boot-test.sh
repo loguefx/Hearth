@@ -30,4 +30,5 @@ exec qemu-system-x86_64 "${ACCEL[@]}" -m 4096 -smp 4 "${FW[@]}" \
   -drive file=/tmp/test.img,format=raw,if=virtio \
   "${GPU[@]}" $([ "${GL:-0}" = 1 ] || echo -display none) \
   -netdev user,id=n0,hostfwd=tcp::7380-:80 -device virtio-net-pci,netdev=n0 \
+  -audiodev none,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 \
   -monitor unix:/tmp/qemu-monitor,server,nowait -serial file:/out/serial-$MODE.log

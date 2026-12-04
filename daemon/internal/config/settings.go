@@ -27,6 +27,11 @@ type Casting struct {
 	Guests   string `json:"guests"` // ask | allow | block
 }
 
+// Display holds the chosen screen mode; "" means automatic (the TV's preferred mode).
+type Display struct {
+	Mode string `json:"mode"`
+}
+
 type Updates struct {
 	Auto    bool   `json:"auto"`    // install automatically when the TV is idle
 	Channel string `json:"channel"` // stable | beta
@@ -58,6 +63,7 @@ type Settings struct {
 	MaxRunningApps int      `json:"maxRunningApps"`
 	CEC            CEC      `json:"cec"`
 	Casting        Casting  `json:"casting"`
+	Display        Display  `json:"display"`
 	Jellyfin       Jellyfin `json:"jellyfin"`
 	Updates        Updates  `json:"updates"`
 }

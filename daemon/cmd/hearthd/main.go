@@ -48,9 +48,14 @@ func main() {
 		mode    = flag.String("mode", "auto", "window mode: sway | desktop | auto")
 		uiDir   = flag.String("ui", "", "serve the UI from this directory instead of the embedded copy")
 		shell   = flag.Bool("shell", false, "launch the TV shell in a kiosk browser window (the device image sets this)")
+		lan     = flag.Bool("lan-shell", false, "with -dev: serve the TV interface to any device on the network, unpaired (testing only)")
 		ctl     = flag.String("ctl", "", "send an action to the running hearthd and exit: home | menu | back | playpause")
 	)
 	flag.Parse()
+	if *lan && !*dev {
+		fmt.Fprintln(os.Stderr, "-lan-shell only works with -dev")
+		os.Exit(2)
+	}
 	if *ctl != "" {
 		os.Exit(control(*listen, *dataDir, *ctl))
 	}
@@ -59,13 +64,13 @@ func main() {
 	if !*dev && update.StartupCheck(log, *dataDir) {
 		reexec(log) // a fresh update failed to start twice: the previous version was restored
 	}
-	if err := run(log, *dev, *listen, *dataDir, *mode, *uiDir, *shell); err != nil {
+	if err := run(log, *dev, *lan, *listen, *dataDir, *mode, *uiDir, *shell); err != nil {
 		log.Error("fatal", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger, dev bool, listen, dataDir, mode, uiDir string, shell bool) error {
+func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, shell bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -146,7 +151,7 @@ func run(log *slog.Logger, dev bool, listen, dataDir, mode, uiDir string, shell 
 	}
 
 	srv := &api.Server{
-		Log: log, Version: version, Dev: dev, Port: port, UI: uiFS, Ctx: ctx,
+		Log: log, Version: version, Dev: dev, LANShell: lan, Port: port, UI: uiFS, Ctx: ctx,
 		Settings: settings, Catalog: cat, Bus: bus, Launcher: launch, Player: play, Watch: ws,
 		Jellyfin: jellyfin.New(settings, version), CEC: cec.New(log),
 		Pairs: pair.Open(filepath.Join(dataDir, "devices.json")), Keyboard: kbd, ExtKey: extKey, ShellKey: shellKey,
@@ -180,6 +185,7 @@ func run(log *slog.Logger, dev bool, listen, dataDir, mode, uiDir string, shell 
 		Restart:  func(exe string) { restart <- exe },
 	}
 	go srv.Updater.Run(ctx)
+	go srv.RunJellyfinRemote(ctx)
 
 	httpSrv := &http.Server{Addr: listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	ln, err := net.Listen("tcp", listen)
@@ -189,6 +195,8 @@ func run(log *slog.Logger, dev bool, listen, dataDir, mode, uiDir string, shell 
 	shellURL := "http://127.0.0.1:" + port + "/"
 	log.Info("Hearth running", "version", version, "mode", mode, "dev", dev, "tv", shellURL, "remote", "http://<this-ip>:"+port+"/remote", "data", dataDir)
 
+	// Screen mode first, so the interface starts at its final size.
+	srv.ApplyDisplay()
 	if shell {
 		if err := launch.StartShell(shellURL); err != nil {
 			log.Error("could not start shell", "err", err)
