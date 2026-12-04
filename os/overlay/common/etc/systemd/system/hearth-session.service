@@ -2,6 +2,9 @@
 [Unit]
 Description=Hearth kiosk session
 After=systemd-user-sessions.service systemd-logind.service plymouth-start.service
+# First boot moves /home/hearth to the data partition: the session must not write to it
+# meanwhile (it lost the race on fast machines and first boot failed).
+After=hearth-firstboot.service
 # Like a display manager: take over from the boot screen ourselves (keeping its last frame
 # on screen) instead of letting plymouth-quit blank it first.
 Conflicts=getty@tty1.service plymouth-quit.service

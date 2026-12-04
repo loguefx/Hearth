@@ -118,6 +118,8 @@ systemctl mask getty@tty1.service
 rm -f /var/lib/dbus/machine-id
 apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/setup.sh
+# Caches made while building (e.g. Mesa's shader cache) don't belong on a new TV.
+rm -rf /home/hearth/.cache /root/.cache
 SETUP
 # /proc and /sys inside: package hooks need them (raspi-firmware only recognises a chroot
 # when /proc is there, and otherwise insists on a mounted boot partition).

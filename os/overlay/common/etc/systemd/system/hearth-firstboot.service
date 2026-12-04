@@ -2,7 +2,7 @@
 Description=Hearth first boot (lay out the drive: system slots A/B and data)
 ConditionPathExists=!/var/lib/hearth/.firstboot-done
 After=local-fs.target
-Before=hearthd.service
+Before=hearthd.service hearth-session.service
 
 [Service]
 Type=oneshot
