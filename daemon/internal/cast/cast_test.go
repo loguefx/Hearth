@@ -38,6 +38,11 @@ func (f *fakeHost) Allow(ip, who string) bool  { return f.allow }
 func (f *fakeHost) OpenYouTube(p string) error { f.youtube = p; return nil }
 func (f *fakeHost) YouTubeRunning() bool       { return f.youtube != "" }
 func (f *fakeHost) CloseYouTube()              { f.youtube = "" }
+func (f *fakeHost) NowInfo() (string, string, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.title, "", f.art
+}
 func (f *fakeHost) Status() (string, float64, float64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

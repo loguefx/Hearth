@@ -25,6 +25,7 @@ export interface Settings {
   standby: { withTV: boolean; idleHours: number; deepMins: number };
   display: { mode: string; matchRate: boolean; hdr: boolean };
   passthrough: boolean;
+  homeAssistant?: { webhook: string };
   region: string;
   reduceMotion: boolean;
   navSound: boolean;
@@ -448,6 +449,7 @@ export const api = {
   togetherJoin: (groupId: string) => post('/api/together/join', { groupId }),
   togetherLeave: () => post('/api/together/leave'),
   spotify: () => get<SpotifyNow>('/api/spotify'),
+  homeAssistant: (webhook: string) => post('/api/homeassistant', { webhook }),
   liveGuide: (hours = 6) => get<LiveGuide>('/api/livetv?hours=' + hours),
   livePlay: (id: string) => post('/api/livetv/play', { id }),
   liveRecord: (id: string) => post('/api/livetv/record', { id }),

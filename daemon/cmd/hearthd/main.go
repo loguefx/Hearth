@@ -300,6 +300,7 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	go srv.Updater.Run(ctx)
 	go srv.RunJellyfinRemote(ctx)
 	go srv.RunKidsClock(ctx)
+	go srv.RunHomeAssistant(ctx)
 
 	// Live TV: HDHomeRun tuners and Jellyfin's Live TV; tuner recordings are made here.
 	srv.LiveTV = &livetv.Manager{Log: log.With("component", "livetv"), Jellyfin: srv.Jellyfin,

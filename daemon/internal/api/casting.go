@@ -158,11 +158,27 @@ func (h castHost) Status() (string, float64, float64) {
 	n, ok := h.s.Player.Now()
 	switch {
 	case !ok:
+		if sp := h.s.spotifyNow(); sp.Active { // music from Spotify Connect counts too
+			return map[bool]string{true: "PLAYING", false: "PAUSED_PLAYBACK"}[sp.Playing], sp.Position, sp.Duration
+		}
 		return "STOPPED", 0, 0
 	case n.Paused:
 		return "PAUSED_PLAYBACK", n.Position, n.Duration
 	}
 	return "PLAYING", n.Position, n.Duration
+}
+func (h castHost) NowInfo() (string, string, string) {
+	if sp := h.s.spotifyNow(); sp.Active && sp.Title != "" {
+		return sp.Title, sp.Artists, sp.Cover
+	}
+	if n, ok := h.s.Player.Now(); ok {
+		art := n.Artwork
+		if !strings.HasPrefix(art, "http") { // Hearth's own image proxy needs pairing
+			art = ""
+		}
+		return n.Title, "", art
+	}
+	return "", "", ""
 }
 func (h castHost) Volume() (int, bool) {
 	st, err := audio.Get(context.Background())

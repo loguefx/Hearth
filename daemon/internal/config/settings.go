@@ -57,36 +57,42 @@ type Jellyfin struct {
 }
 
 type Settings struct {
-	SetupDone      bool     `json:"setupDone"`
-	Language       string   `json:"language"`
-	TVName         string   `json:"tvName"`
-	Theme          string   `json:"theme"`       // dark | light
-	Accent         string   `json:"accent"`      // "" (the theme's own) | blue | violet | rose | amber | green | teal
-	ArtTint        bool     `json:"artTint"`     // tint the accent from the artwork in view
-	Screensaver    int      `json:"screensaver"` // minutes idle before it starts; 0 = never
-	ProfilesAsk    bool     `json:"profilesAsk"` // "Who's watching?" when Hearth starts (with 2+ profiles)
-	TMDBKey        string   `json:"tmdbKey"`     // themoviedb.org key: Search finds films and shows on any service
-	TMDBSet        bool     `json:"tmdbSet"`     // (sent to the interface instead of the key)
-	Region         string   `json:"region"`      // country for "which service has it", e.g. "US"
-	Overscan       int      `json:"overscan"`    // % trimmed from each edge for TVs that crop the picture (0–6)
-	ReduceMotion   bool     `json:"reduceMotion"`
-	NavSound       bool     `json:"navSound"`
-	Passthrough    bool     `json:"passthrough"` // surround formats go to the TV / receiver undecoded
-	Installed      []string `json:"installed"`   // app ids in Home order
-	Hidden         []string `json:"hidden"`
-	Sources        []string `json:"sources"` // extra catalog URLs
-	MediaDirs      []string `json:"mediaDirs"`
-	Tuners         []string `json:"tuners"` // HDHomeRun addresses added by hand
-	HistoryEnabled bool     `json:"historyEnabled"`
-	HistoryOff     []string `json:"historyOff"` // app ids excluded from watch history
-	ShowLibraryRow bool     `json:"showLibraryRow"`
-	MaxRunningApps int      `json:"maxRunningApps"`
-	CEC            CEC      `json:"cec"`
-	Casting        Casting  `json:"casting"`
-	Display        Display  `json:"display"`
-	Standby        Standby  `json:"standby"`
-	Jellyfin       Jellyfin `json:"jellyfin"`
-	Updates        Updates  `json:"updates"`
+	SetupDone      bool          `json:"setupDone"`
+	Language       string        `json:"language"`
+	TVName         string        `json:"tvName"`
+	Theme          string        `json:"theme"`       // dark | light
+	Accent         string        `json:"accent"`      // "" (the theme's own) | blue | violet | rose | amber | green | teal
+	ArtTint        bool          `json:"artTint"`     // tint the accent from the artwork in view
+	Screensaver    int           `json:"screensaver"` // minutes idle before it starts; 0 = never
+	ProfilesAsk    bool          `json:"profilesAsk"` // "Who's watching?" when Hearth starts (with 2+ profiles)
+	TMDBKey        string        `json:"tmdbKey"`     // themoviedb.org key: Search finds films and shows on any service
+	TMDBSet        bool          `json:"tmdbSet"`     // (sent to the interface instead of the key)
+	Region         string        `json:"region"`      // country for "which service has it", e.g. "US"
+	Overscan       int           `json:"overscan"`    // % trimmed from each edge for TVs that crop the picture (0–6)
+	ReduceMotion   bool          `json:"reduceMotion"`
+	NavSound       bool          `json:"navSound"`
+	Passthrough    bool          `json:"passthrough"` // surround formats go to the TV / receiver undecoded
+	Installed      []string      `json:"installed"`   // app ids in Home order
+	Hidden         []string      `json:"hidden"`
+	Sources        []string      `json:"sources"` // extra catalog URLs
+	MediaDirs      []string      `json:"mediaDirs"`
+	Tuners         []string      `json:"tuners"` // HDHomeRun addresses added by hand
+	HistoryEnabled bool          `json:"historyEnabled"`
+	HistoryOff     []string      `json:"historyOff"` // app ids excluded from watch history
+	ShowLibraryRow bool          `json:"showLibraryRow"`
+	MaxRunningApps int           `json:"maxRunningApps"`
+	CEC            CEC           `json:"cec"`
+	Casting        Casting       `json:"casting"`
+	Display        Display       `json:"display"`
+	Standby        Standby       `json:"standby"`
+	Jellyfin       Jellyfin      `json:"jellyfin"`
+	Updates        Updates       `json:"updates"`
+	HomeAssistant  HomeAssistant `json:"homeAssistant"`
+}
+
+// HomeAssistant: a webhook Hearth calls when what the TV is doing changes.
+type HomeAssistant struct {
+	Webhook string `json:"webhook"`
 }
 
 func Defaults() Settings {

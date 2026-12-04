@@ -200,6 +200,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/system/slots", s.systemSlots)
 	api.HandleFunc("POST /api/sdk/{call}", s.sdkCall)
 	api.HandleFunc("GET /api/spotify", s.spotifyGet)
+	api.HandleFunc("POST /api/homeassistant", s.haSet)
 	api.HandleFunc("GET /api/livetv", s.liveGuide)
 	api.HandleFunc("POST /api/livetv/play", s.livePlay)
 	api.HandleFunc("POST /api/livetv/record", s.liveRecord)

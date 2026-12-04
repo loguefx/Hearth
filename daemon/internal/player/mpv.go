@@ -27,6 +27,7 @@ type Request struct {
 	URL        string
 	Title      string
 	Artwork    string  // shown on the phone remote's now-playing card
+	Live       bool    // a TV channel (no end, no resume)
 	Start      float64 // seconds
 	Paused     bool    // start paused (watch together: wait for the group)
 	OnProgress func(pos, dur float64, paused bool)
@@ -362,6 +363,7 @@ type NowPlaying struct {
 	Position float64 `json:"position"`
 	Duration float64 `json:"duration"`
 	Paused   bool    `json:"paused"`
+	Live     bool    `json:"live,omitempty"`
 }
 
 // Now reports what's playing, or false when nothing is.
@@ -372,7 +374,7 @@ func (p *Player) Now() (NowPlaying, bool) {
 	if cmd == nil {
 		return NowPlaying{}, false
 	}
-	n := NowPlaying{Title: req.Title, Artwork: req.Artwork}
+	n := NowPlaying{Title: req.Title, Artwork: req.Artwork, Live: req.Live}
 	if v, err := p.get(sock, "time-pos"); err == nil {
 		n.Position, _ = v.(float64)
 	}

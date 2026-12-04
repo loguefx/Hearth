@@ -31,6 +31,8 @@ type Host interface {
 	Seek(seconds float64)
 	// Status of the player: "PLAYING" | "PAUSED_PLAYBACK" | "STOPPED".
 	Status() (state string, pos, dur float64)
+	// NowInfo describes what's playing (anything, not only what was cast).
+	NowInfo() (title, artist, artwork string)
 	Volume() (level int, muted bool)
 	SetVolume(level int)
 	SetMute(muted bool)
@@ -59,6 +61,7 @@ type Receiver struct {
 	title    string
 	artwork  string
 	playedAt string // the URI the player was started with
+	ev       eventState
 }
 
 func (r *Receiver) dialUUID() string { return r.UUID[:len(r.UUID)-4] + "d1a1" }
@@ -76,6 +79,7 @@ func (r *Receiver) Run(ctx context.Context) {
 		"urn:dial-multiscreen-org:service:dial:1")
 	// Other Hearth TVs in the house find this one (to link up, share profiles, move playback).
 	s.device(r.UUID[:len(r.UUID)-4]+"4ea7", peers.HelloPath, func() bool { return true }, peers.SearchTarget)
+	go r.watchEvents(ctx)
 	s.Run(ctx)
 }
 
@@ -120,19 +124,8 @@ func (r *Receiver) dlna(w http.ResponseWriter, req *http.Request) {
 	case strings.HasPrefix(p, "control/"):
 		r.soap(w, req, strings.TrimPrefix(p, "control/"))
 	case strings.HasPrefix(p, "event/"):
-		// Control points subscribe for change events; they also poll, which is all we need.
-		switch req.Method {
-		case "SUBSCRIBE":
-			sid := req.Header.Get("Sid")
-			if sid == "" {
-				sid = "uuid:" + newUUID()
-			}
-			w.Header().Set("SID", sid)
-			w.Header().Set("TIMEOUT", "Second-1800")
-		case "UNSUBSCRIBE":
-		default:
-			w.WriteHeader(http.StatusMethodNotAllowed)
-		}
+		ip, _ := lan(req)
+		r.subscribe(w, req, strings.TrimPrefix(p, "event/"), ip)
 	default:
 		http.NotFound(w, req)
 	}
@@ -281,10 +274,10 @@ func (r *Receiver) do(svc, action string, a map[string]string, req *http.Request
 		r.mu.Unlock()
 		st, _, _ := h.Status()
 		switch {
+		case st == "PAUSED_PLAYBACK":
+			h.Resume()
 		case uri == "":
 			return nil, 701
-		case st == "PAUSED_PLAYBACK" && played == uri:
-			h.Resume()
 		case st == "STOPPED" || played != uri:
 			if !h.Allow(ip, who(req, ip)) {
 				return nil, 606
@@ -319,16 +312,12 @@ func (r *Receiver) do(svc, action string, a map[string]string, req *http.Request
 		return [][2]string{{"CurrentTransportState", st}, {"CurrentTransportStatus", "OK"}, {"CurrentSpeed", "1"}}, 0
 	case "AVTransport#GetPositionInfo":
 		_, pos, dur := h.Status()
-		r.mu.Lock()
-		uri, meta := r.uri, r.meta
-		r.mu.Unlock()
+		meta, uri := r.currentMeta()
 		return [][2]string{{"Track", "1"}, {"TrackDuration", hms(dur)}, {"TrackMetaData", meta}, {"TrackURI", uri},
 			{"RelTime", hms(pos)}, {"AbsTime", hms(pos)}, {"RelCount", "2147483647"}, {"AbsCount", "2147483647"}}, 0
 	case "AVTransport#GetMediaInfo":
 		_, _, dur := h.Status()
-		r.mu.Lock()
-		uri, meta := r.uri, r.meta
-		r.mu.Unlock()
+		meta, uri := r.currentMeta()
 		return [][2]string{{"NrTracks", "1"}, {"MediaDuration", hms(dur)}, {"CurrentURI", uri}, {"CurrentURIMetaData", meta},
 			{"NextURI", ""}, {"NextURIMetaData", ""}, {"PlayMedium", "NETWORK"}, {"RecordMedium", "NOT_IMPLEMENTED"}, {"WriteStatus", "NOT_IMPLEMENTED"}}, 0
 	case "AVTransport#GetTransportSettings":

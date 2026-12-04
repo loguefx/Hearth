@@ -78,7 +78,7 @@ var parentGated = []string{
 	"/api/jellyfin/login", "/api/jellyfin/logout", "/api/search/key", "/api/profiles", "/api/profiles/update",
 	"/api/profiles/remove", "/api/devices/remove", "/api/display", "/api/wifi/connect", "/api/bluetooth",
 	"/api/update/install", "/api/setup/start", "/api/timezone", "/api/peers/link/start", "/api/peers/link/finish",
-	"/api/peers/unlink", "/api/catalog/refresh", "/api/livetv/tuner", "/api/livetv/cancel",
+	"/api/peers/unlink", "/api/catalog/refresh", "/api/livetv/tuner", "/api/livetv/cancel", "/api/homeassistant",
 }
 
 // parentGate refuses gated changes while a kids profile is in use and locked.

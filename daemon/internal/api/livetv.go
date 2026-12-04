@@ -66,7 +66,7 @@ func (s *Server) livePlay(w http.ResponseWriter, r *http.Request) {
 	}
 	s.wakeTV()
 	title := strings.TrimSpace(ch.Number + " · " + ch.Name)
-	if err := s.Player.Play(player.Request{URL: u, Title: title, OnStop: func(float64, float64) { done() }}); err != nil {
+	if err := s.Player.Play(player.Request{URL: u, Title: title, Live: true, OnStop: func(float64, float64) { done() }}); err != nil {
 		done()
 		jsonErr(w, http.StatusInternalServerError, err.Error())
 		return

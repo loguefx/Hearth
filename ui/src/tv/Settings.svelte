@@ -188,6 +188,19 @@
     };
   }
 
+  function haMenu() {
+    const hook = ui.state?.settings.homeAssistant?.webhook ?? '';
+    const edit = () =>
+      editText('Home Assistant webhook', hook, async (v) => {
+        if (await attempt(api.homeAssistant(v), "Couldn't reach Home Assistant")) {
+          await loadState();
+          toast(v ? 'Home Assistant connected' : 'Webhook removed', v ? 'A test was sent; it shows as state "test".' : undefined);
+        }
+      }, false, 'In Home Assistant: an automation with a Webhook trigger shows its address, like http://homeassistant.local:8123/api/webhook/hearth-tv');
+    if (!hook) return edit();
+    ui.menu = { title: 'Home Assistant', items: [{ label: 'Change webhook', run: () => void setTimeout(edit, 0) }, { label: 'Remove webhook', danger: true, run: async () => { await attempt(api.homeAssistant('')); await loadState(); } }] };
+  }
+
   let deepSleep = $state(false);
   /** A pick-one menu for numeric settings (✓ on the current choice). */
   function pick(title: string, options: number[], cur: number, label: (v: number) => string, run: (v: number) => void) {
@@ -509,6 +522,14 @@
         <SettingRow label="Spotify Connect" detail="Pick this TV in the Spotify app's device list (Spotify Premium)." toggle={s.casting.spotify} onclick={() => set({ casting: { ...s.casting, spotify: !s.casting.spotify } })} />
         <SettingRow label="Jellyfin “Play on”" toggle={s.casting.jellyfin} onclick={() => set({ casting: { jellyfin: !s.casting.jellyfin } })} />
         <SettingRow label="Guests (unpaired devices)" value={guestLabels[s.casting.guests]} onclick={() => set({ casting: { guests: nextGuest[s.casting.guests] } })} />
+        <SettingRow
+          label="Home Assistant"
+          value={s.homeAssistant?.webhook ? 'Webhook on' : ''}
+          detail={s.casting.dlna
+            ? "“" + s.tvName + "” shows up in Home Assistant by itself as a media player (DLNA). For automations, add a webhook: Hearth tells it when something starts, pauses or stops."
+            : 'Turn on DLNA for the TV to show up in Home Assistant. For automations, add a webhook.'}
+          onclick={haMenu}
+        />
         <p class="note dim">Phones on the same Wi-Fi see “{s.tvName}” in the YouTube app's cast button, in DLNA apps such as BubbleUPnP and Windows' “Cast to device”, in the Jellyfin app, and as an AirPlay speaker on Apple devices. You can also send links from the Hearth phone remote.</p>
 
       {:else if current === 'tvs'}
