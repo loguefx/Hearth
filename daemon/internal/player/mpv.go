@@ -99,6 +99,10 @@ type Player struct {
 	After  func()
 	// OnHang is told when mpv stopped answering and was closed.
 	OnHang func()
+	// Match suits the TV to the video once mpv knows it (frame rate; hdr = PQ or HLG) and
+	// returns what puts the TV back afterwards. HDRHint asks mpv to signal HDR to the screen.
+	Match   func(fps float64, hdr bool) (restore func())
+	HDRHint func() bool
 
 	mu   sync.Mutex
 	cmd  *exec.Cmd
@@ -157,6 +161,9 @@ func (p *Player) Play(req Request) error {
 	if p.fullscreen {
 		args = append(args, "--fs")
 	}
+	if p.HDRHint != nil && p.HDRHint() {
+		args = append(args, "--target-colorspace-hint=yes")
+	}
 	if req.Paused {
 		args = append(args, "--pause")
 	}
@@ -190,6 +197,49 @@ func (p *Player) Play(req Request) error {
 	done := make(chan struct{})
 	if req.OnMessage != nil {
 		go p.listen(sock, done, req.OnMessage)
+	}
+	// Once the video's frame rate is known, suit the TV to it (put back when mpv exits).
+	var restoreMu sync.Mutex
+	restore := func() {}
+	if p.Match != nil {
+		go func() {
+			for i := 0; i < 60; i++ { // up to 15 s for the stream to open
+				select {
+				case <-done:
+					return
+				case <-time.After(250 * time.Millisecond):
+				}
+				fps := 0.0
+				for _, prop := range []string{"container-fps", "estimated-vf-fps"} {
+					if v, err := p.get(sock, prop); err == nil {
+						if f, ok := v.(float64); ok && f > 0 {
+							fps = f
+							break
+						}
+					}
+				}
+				if fps == 0 {
+					continue
+				}
+				hdr := false
+				if v, err := p.get(sock, "video-params/gamma"); err == nil {
+					g, _ := v.(string)
+					hdr = g == "pq" || g == "hlg"
+				}
+				r := p.Match(fps, hdr)
+				restoreMu.Lock()
+				select {
+				case <-done: // finished meanwhile
+					restoreMu.Unlock()
+					r()
+					return
+				default:
+				}
+				restore = r
+				restoreMu.Unlock()
+				return
+			}
+		}()
 	}
 	go func() {
 		t := time.NewTicker(5 * time.Second)
@@ -231,7 +281,11 @@ func (p *Player) Play(req Request) error {
 	}()
 	go func() {
 		err := cmd.Wait()
+		restoreMu.Lock()
 		close(done)
+		r := restore
+		restoreMu.Unlock()
+		r() // the TV's usual mode again
 		os.Remove(sock)
 		os.Remove(info)
 		var ee *exec.ExitError

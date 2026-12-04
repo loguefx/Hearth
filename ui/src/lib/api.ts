@@ -23,6 +23,7 @@ export interface Settings {
   tmdbSet: boolean;
   overscan: number;
   standby: { withTV: boolean; idleHours: number; deepMins: number };
+  display: { mode: string; matchRate: boolean; hdr: boolean };
   region: string;
   reduceMotion: boolean;
   navSound: boolean;

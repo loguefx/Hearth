@@ -86,7 +86,7 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		if len(st.Region) != 2 {
 			st.Region = before.Region
 		}
-		st.Display = before.Display // only changed through /api/display (with "keep this?")
+		st.Display.Mode = before.Display.Mode // the mode only changes through /api/display (with "keep this?")
 		st.TVName = strings.TrimSpace(st.TVName)
 		if st.TVName == "" {
 			st.TVName = "Hearth"

@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"hearth/internal/cast"
+	"hearth/internal/display"
 	"hearth/internal/peers"
 	"hearth/internal/profiles"
 	"hearth/internal/tmdb"
@@ -141,6 +142,19 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	}
 	play := player.New(log, runDir, mode == "sway")
 	play.Before = launch.ShowPlayer
+	if mode == "sway" {
+		play.HDRHint = func() bool { return settings.Get().Display.HDR }
+		play.Match = func(fps float64, hdr bool) func() {
+			d := settings.Get().Display
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			restore, changed := display.MatchVideo(ctx, fps, d.MatchRate, hdr && d.HDR)
+			if changed != "" {
+				log.Info("matched the video", "fps", fps, "tv", changed)
+			}
+			return restore
+		}
+	}
 	// After playback, show the TV interface again where it was (the movie or show page
 	// you played from), and let it refresh progress.
 	play.After = func() {

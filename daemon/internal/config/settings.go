@@ -30,7 +30,9 @@ type Casting struct {
 
 // Display holds the chosen screen mode; "" means automatic (the TV's preferred mode).
 type Display struct {
-	Mode string `json:"mode"`
+	Mode      string `json:"mode"`
+	MatchRate bool   `json:"matchRate"` // switch the refresh rate to the video's (24p films at 24 Hz)
+	HDR       bool   `json:"hdr"`       // turn on HDR for HDR videos where the system can
 }
 
 // Standby: instead of switching off, Hearth rests with the screen off and wakes instantly.
@@ -108,6 +110,7 @@ func Defaults() Settings {
 		Casting: Casting{YouTube: true, AirPlay: true, DLNA: true, Jellyfin: true, Spotify: true, Guests: "ask"},
 		Updates: Updates{Auto: true, Channel: "stable"},
 		Standby: Standby{WithTV: true, IdleHours: 4, DeepMins: 30},
+		Display: Display{MatchRate: true, HDR: true},
 	}
 }
 

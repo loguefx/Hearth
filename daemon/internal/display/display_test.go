@@ -54,3 +54,40 @@ func TestModes(t *testing.T) {
 		}
 	}
 }
+
+func TestRateFor(t *testing.T) {
+	mk := func(hz ...int) swayOutput {
+		o := swayOutput{CurrentMode: swayMode{3840, 2160, 60000, false}}
+		for _, r := range hz {
+			o.Modes = append(o.Modes, swayMode{3840, 2160, r, false})
+		}
+		o.Modes = append(o.Modes, swayMode{1920, 1080, 23976, false}) // other size: never picked
+		return o
+	}
+	all := mk(60000, 59940, 50000, 30000, 25000, 24000, 23976)
+	for _, c := range []struct {
+		fps  float64
+		o    swayOutput
+		want int // mHz, 0 = stay
+	}{
+		{23.976, all, 23976},
+		{24, all, 24000},
+		{25, all, 25000},
+		{50, all, 50000},
+		{30, all, 0},                          // 60 Hz already fits
+		{29.97, all, 59940},                   // 59.94 exact beats 60 near
+		{23.976, mk(60000, 24000), 24000},     // no 23.976: the near one
+		{23.976, mk(60000, 50000), 0},         // nothing fits: stay
+		{24, mk(60000, 48000, 120000), 48000}, // lowest multiple
+		{0, all, 0},
+	} {
+		m, ok := RateFor(c.o, c.fps)
+		got := 0
+		if ok {
+			got = m.Refresh
+		}
+		if got != c.want {
+			t.Errorf("fps %v: got %d, want %d", c.fps, got, c.want)
+		}
+	}
+}

@@ -262,3 +262,89 @@ var preferredSize = func(output string) (w, h int) {
 	}
 	return 0, 0
 }
+
+// ---------- matching the video ----------
+
+// RateFor picks the mode that shows a video of fps frames per second without judder: the
+// current resolution at a refresh rate that's a whole multiple of fps (24 → 24 Hz, else
+// 48, 120…; 25 → 50 Hz). ok is false when the current mode already fits (60 Hz for a
+// 30 fps video) or the TV offers nothing better.
+func RateFor(o swayOutput, fps float64) (swayMode, bool) {
+	if fps < 10 || fps > 121 {
+		return swayMode{}, false
+	}
+	cur := o.CurrentMode
+	if fits(float64(cur.Refresh)/1000, fps, 0.0005) {
+		return swayMode{}, false
+	}
+	var best swayMode
+	bestScore := math.Inf(1)
+	for _, m := range o.Modes {
+		if m.Width != cur.Width || m.Height != cur.Height {
+			continue
+		}
+		hz := float64(m.Refresh) / 1000
+		for _, tol := range []float64{0.0005, 0.002} { // exact (23.976 Hz), else near (24 Hz)
+			if !fits(hz, fps, tol) {
+				continue
+			}
+			// Prefer exact over near, then the lowest multiple (fewest repeated frames).
+			score := math.Round(hz/fps) + map[float64]float64{0.0005: 0, 0.002: 100}[tol]
+			if score < bestScore {
+				best, bestScore = m, score
+			}
+			break
+		}
+	}
+	return best, best.Width > 0
+}
+
+// fits: hz is a whole multiple of fps, within tol (a fraction).
+func fits(hz, fps, tol float64) bool {
+	n := math.Round(hz / fps)
+	return n >= 1 && math.Abs(hz-n*fps)/hz <= tol
+}
+
+// MatchVideo switches the TV to suit a video (refresh rate for fps; HDR when hdr is true and
+// the system supports it) and returns what puts things back. Errors leave the TV as it was.
+func MatchVideo(ctx context.Context, fps float64, rate, hdr bool) (restore func(), changed string) {
+	restore = func() {}
+	outs, err := outputs(ctx)
+	if err != nil {
+		return
+	}
+	o, ok := primary(outs)
+	if !ok {
+		return
+	}
+	var undo []func()
+	if rate {
+		if m, ok := RateFor(o, fps); ok {
+			cur := o.CurrentMode
+			if setMode(ctx, o.Name, m.Width, m.Height, float64(m.Refresh)/1000) == nil {
+				changed = Label(m.Width, m.Height, float64(m.Refresh)/1000)
+				undo = append(undo, func() {
+					_ = setMode(context.Background(), o.Name, cur.Width, cur.Height, float64(cur.Refresh)/1000)
+				})
+			}
+		}
+	}
+	if hdr {
+		// sway 1.11+ ("output … hdr on"); older sway refuses and mpv tone-maps instead.
+		if _, err := swaymsg(ctx, "output", o.Name, "hdr", "on"); err == nil {
+			changed = strings.TrimPrefix(changed+" · HDR", " · ")
+			undo = append(undo, func() { _, _ = swaymsg(context.Background(), "output", o.Name, "hdr", "off") })
+		}
+	}
+	return func() {
+		for i := len(undo) - 1; i >= 0; i-- {
+			undo[i]()
+		}
+	}, changed
+}
+
+func setMode(ctx context.Context, output string, w, h int, hz float64) error {
+	scale := math.Max(1, float64(h)/1080)
+	_, err := swaymsg(ctx, "output", output, "mode", fmt.Sprintf("%dx%d@%.3fHz", w, h, hz), "scale", strconv.FormatFloat(scale, 'f', 3, 64))
+	return err
+}

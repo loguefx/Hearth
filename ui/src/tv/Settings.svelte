@@ -369,6 +369,8 @@
         <SettingRow label="Reduce motion" detail="Simple fades instead of zooms and slides. Turns on automatically on slower hardware." toggle={s.reduceMotion} onclick={() => set({ reduceMotion: !s.reduceMotion })} />
         <SettingRow label="Navigation sound" detail="A soft click when moving between items." toggle={s.navSound} onclick={() => set({ navSound: !s.navSound })} />
         <SettingRow label="Resolution" value={ui.state.mode === 'sway' ? dispValue : 'Managed by your desktop'} detail={ui.state.mode === 'sway' ? (disp?.screen ? `Connected to ${disp.screen}.` : 'Automatic uses the best mode your TV offers.') : undefined} onclick={ui.state.mode === 'sway' ? pickResolution : undefined} />
+        <SettingRow label="Match frame rate" detail="Films (24 frames a second) play at 24 Hz, so pans don't judder. The screen may go dark for a second when a video starts." toggle={s.display.matchRate} onclick={() => set({ display: { ...s.display, matchRate: !s.display.matchRate } })} />
+        <SettingRow label="HDR" detail="Turn on HDR for HDR videos when the TV and system support it; otherwise HDR videos are converted to look right in normal mode." toggle={s.display.hdr} onclick={() => set({ display: { ...s.display, hdr: !s.display.hdr } })} />
 
       {:else if current === 'sound'}
         {#if snd?.available}
