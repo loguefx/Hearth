@@ -56,6 +56,23 @@ func Open(path string) (*Store, error) {
 	return s, nil
 }
 
+// Switch moves the store to another file (another Hearth profile's history): what's in
+// memory is saved to the old file, then the new one is loaded.
+func (s *Store) Switch(path string) {
+	next := map[string]Entry{}
+	if b, err := os.ReadFile(path); err == nil {
+		var list []Entry
+		if err := json.Unmarshal(b, &list); err == nil {
+			for _, e := range list {
+				next[e.ID] = e
+			}
+		}
+	}
+	s.mu.Lock()
+	s.path, s.entries = path, next
+	s.mu.Unlock()
+}
+
 // Key identifies a show within an app, so each service keeps its own tile per show.
 func Key(appID, title string) string {
 	h := sha1.Sum([]byte(appID + "\x00" + strings.ToLower(strings.TrimSpace(title))))

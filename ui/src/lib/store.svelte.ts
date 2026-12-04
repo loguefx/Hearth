@@ -56,6 +56,10 @@ export const ui = $state({
   played: 0,
   // The "Opening Netflix" splash shown while an app's window starts.
   opening: null as AppInfo | null,
+  /** "Who's watching?" is showing. */
+  picker: false,
+  /** Bumped when profiles change (names, colours, the one in use). */
+  profilesRev: 0,
   /** Bumped by remote, phone and playback events: someone is using the TV (screensaver). */
   activity: 0,
   /** A screen with its own on-screen keyboard (Search) takes text typed on the phone. */
@@ -128,6 +132,12 @@ export async function loadState() {
     throw e;
   }
   applyLook();
+  // "Who's watching?" once when Hearth starts, with two or more profiles.
+  const st = ui.state;
+  if (st && st.settings.setupDone && st.profileCount > 1 && st.settings.profilesAsk && !sessionStorage.getItem('hearth-asked')) {
+    sessionStorage.setItem('hearth-asked', '1');
+    ui.picker = true;
+  }
 }
 
 export async function loadCatalog() {
@@ -298,6 +308,9 @@ export function connectEvents() {
       }
       case 'toast':
         toast(ev.data.title, ev.data.detail);
+        break;
+      case 'profiles':
+        ui.profilesRev++;
         break;
       case 'cast-ask':
         // Settings → Casting → Guests is "Ask": a device that isn't paired wants to play.

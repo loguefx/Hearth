@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"hearth/internal/cast"
+	"hearth/internal/profiles"
+	"hearth/internal/tmdb"
 	"io/fs"
 	"log/slog"
 	"mime"
@@ -51,9 +53,12 @@ type Server struct {
 	ExtKey   string
 	Ctx      context.Context
 
-	ShellKey string
-	Cast     *cast.Receiver // DLNA and YouTube (DIAL) receivers; nil when not running
-	jfMu     sync.Mutex
+	ShellKey  string
+	Cast      *cast.Receiver // DLNA and YouTube (DIAL) receivers; nil when not running
+	Profiles  *profiles.Store
+	TMDB      *tmdb.Client
+	profileMu sync.Mutex
+	jfMu      sync.Mutex
 
 	castMu      sync.Mutex
 	castDecided map[string]bool      // guest address → allowed (answered on the TV)
@@ -121,7 +126,14 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/pair/invite", s.pairInvite)
 	api.HandleFunc("GET /api/nowplaying", s.nowPlaying)
 	api.HandleFunc("POST /api/search/tv", s.searchTV)
+	api.HandleFunc("POST /api/search/key", s.searchKey)
+	api.HandleFunc("POST /api/search/open", s.searchOpen)
 	api.HandleFunc("POST /api/cast/answer", s.castAnswer)
+	api.HandleFunc("GET /api/profiles", s.profileList)
+	api.HandleFunc("POST /api/profiles", s.profileAdd)
+	api.HandleFunc("POST /api/profiles/update", s.profileUpdate)
+	api.HandleFunc("POST /api/profiles/remove", s.profileRemove)
+	api.HandleFunc("POST /api/profiles/switch", s.profileSwitch)
 	api.HandleFunc("POST /api/player/seek", s.playerSeek)
 	api.HandleFunc("POST /api/app/alive", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Host string }

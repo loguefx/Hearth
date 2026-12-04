@@ -7,6 +7,8 @@ import (
 	"flag"
 	"fmt"
 	"hearth/internal/cast"
+	"hearth/internal/profiles"
+	"hearth/internal/tmdb"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -103,7 +105,9 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	}
 	go cat.Refresh(ctx, settings.Get().Sources)
 
-	ws, err := watch.Open(filepath.Join(dataDir, "watch.json"))
+	// Hearth's own users: the current one's history and app sign-ins.
+	profs := profiles.Open(dataDir)
+	ws, err := watch.Open(profs.WatchFile(profs.Current().ID))
 	if err != nil {
 		return err
 	}
@@ -121,6 +125,7 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	bus := events.New()
 	launch := launcher.New(log, mode, dataDir, extDir)
 	launch.MaxRunning = func() int { return settings.Get().MaxRunningApps }
+	launch.SetAppData(profs.AppData(profs.Current().ID))
 	launch.Shown = func(id string) { bus.Publish("launched", id) }
 
 	runDir := filepath.Join(os.TempDir(), fmt.Sprintf("hearth-%d", os.Getuid()))
@@ -156,6 +161,7 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 		Settings: settings, Catalog: cat, Bus: bus, Launcher: launch, Player: play, Watch: ws,
 		Jellyfin: jellyfin.New(settings, version), CEC: cec.New(log),
 		Pairs: pair.Open(filepath.Join(dataDir, "devices.json")), Keyboard: kbd, ExtKey: extKey, ShellKey: shellKey,
+		Profiles: profs, TMDB: tmdb.New(),
 	}
 
 	// Leaving an app for Home pauses its video (Media Session pause key; music keeps going).

@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hearth/internal/profiles"
+	"hearth/internal/tmdb"
 	"net/http"
 	"net/url"
 	"os/exec"
@@ -30,6 +32,7 @@ import (
 
 func publicSettings(st config.Settings) config.Settings {
 	st.Jellyfin.Token = ""
+	st.TMDBSet, st.TMDBKey = st.TMDBKey != "", ""
 	return st
 }
 
@@ -37,16 +40,18 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	st := s.Settings.Get()
 	browser, chromium := s.Launcher.BrowserInfo()
 	writeJSON(w, map[string]any{
-		"version":   s.Version,
-		"dev":       s.Dev,
-		"mode":      s.Launcher.Mode,
-		"settings":  publicSettings(st),
-		"jellyfin":  map[string]any{"connected": s.Jellyfin.Connected(), "server": st.Jellyfin.Server, "user": st.Jellyfin.UserName},
-		"cec":       s.CEC.Status(),
-		"browser":   map[string]any{"name": browser, "chromium": chromium},
-		"mpv":       player.Available(),
-		"remoteUrl": s.remoteURL(),
-		"running":   s.Launcher.Running(),
+		"version":      s.Version,
+		"dev":          s.Dev,
+		"mode":         s.Launcher.Mode,
+		"settings":     publicSettings(st),
+		"jellyfin":     map[string]any{"connected": s.Jellyfin.Connected(), "server": st.Jellyfin.Server, "user": st.Jellyfin.UserName},
+		"cec":          s.CEC.Status(),
+		"browser":      map[string]any{"name": browser, "chromium": chromium},
+		"mpv":          player.Available(),
+		"remoteUrl":    s.remoteURL(),
+		"profile":      s.currentProfile(),
+		"profileCount": len(s.Profiles.List()),
+		"running":      s.Launcher.Running(),
 	})
 }
 
@@ -74,6 +79,11 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		st.Jellyfin = jf            // only changed through login/logout
+		st.TMDBKey = before.TMDBKey // only changed through /api/search/key (checked first)
+		st.Region = strings.ToUpper(strings.TrimSpace(st.Region))
+		if len(st.Region) != 2 {
+			st.Region = before.Region
+		}
 		st.Display = before.Display // only changed through /api/display (with "keep this?")
 		st.TVName = strings.TrimSpace(st.TVName)
 		if st.TVName == "" {
@@ -688,13 +698,14 @@ func (s *Server) jfImage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	type result struct {
-		Kind     string `json:"kind"` // app | jellyfin
-		ID       string `json:"id"`
-		Title    string `json:"title"`
-		Subtitle string `json:"subtitle"`
-		Artwork  string `json:"artwork,omitempty"`
-		Color    string `json:"color,omitempty"`
-		Ink      string `json:"ink,omitempty"`
+		Kind     string          `json:"kind"` // app | jellyfin | title (TMDB)
+		ID       string          `json:"id"`
+		Title    string          `json:"title"`
+		Subtitle string          `json:"subtitle"`
+		Artwork  string          `json:"artwork,omitempty"`
+		Color    string          `json:"color,omitempty"`
+		Ink      string          `json:"ink,omitempty"`
+		Services []tmdb.Provider `json:"services,omitempty"`
 	}
 	out := []result{}
 	if q == "" {
@@ -722,7 +733,75 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Films and shows on any service (TMDB), when a key is set.
+	if st := s.Settings.Get(); st.TMDBKey != "" {
+		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+		titles, err := s.TMDB.Search(ctx, st.TMDBKey, q, st.Region, st.Language)
+		cancel()
+		for _, t := range titles {
+			sub := t.Year
+			if t.Type == "tv" {
+				sub = strings.TrimSpace(sub + " · Series")
+			}
+			if len(t.Services) > 0 {
+				names := []string{}
+				for _, p := range t.Services[:min(3, len(t.Services))] {
+					names = append(names, p.Name)
+				}
+				sub += " · On " + strings.Join(names, ", ")
+			} else {
+				sub += " · Not on a streaming service here"
+			}
+			out = append(out, result{Kind: "title", ID: fmt.Sprintf("tmdb-%s-%d", t.Type, t.ID), Title: t.Name,
+				Subtitle: strings.TrimPrefix(sub, " · "), Artwork: t.Poster, Services: t.Services})
+		}
+		if err != nil {
+			s.Log.Warn("TMDB search", "err", err)
+		}
+	}
 	writeJSON(w, out)
+}
+
+// searchKey saves the TMDB key after checking it works.
+func (s *Server) searchKey(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Key string }
+	if !readJSON(w, r, &req) {
+		return
+	}
+	key := strings.TrimSpace(req.Key)
+	if key != "" {
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		if _, err := s.TMDB.Search(ctx, key, "the", "US", "en-US"); err != nil {
+			jsonErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	st, err := s.Settings.Update(func(st *config.Settings) error { st.TMDBKey = key; return nil })
+	if err != nil {
+		jsonErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.Bus.Publish("settings", publicSettings(st))
+	ok(w)
+}
+
+// searchOpen opens a service's own search for a title (from a TMDB result).
+func (s *Server) searchOpen(w http.ResponseWriter, r *http.Request) {
+	var req struct{ AppID, Title string }
+	if !readJSON(w, r, &req) {
+		return
+	}
+	u := tmdb.SearchURL(req.AppID, clip(req.Title, 200))
+	if u == "" {
+		jsonErr(w, http.StatusBadRequest, "can't search that app")
+		return
+	}
+	if err := s.openApp(req.AppID, u); err != nil {
+		jsonErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(w)
 }
 
 // --- local files ------------------------------------------------------------------
@@ -1172,4 +1251,9 @@ func (s *Server) searchTV(w http.ResponseWriter, r *http.Request) {
 	_ = s.Launcher.Home()
 	s.Bus.Publish("search", q)
 	ok(w)
+}
+
+func (s *Server) currentProfile() profiles.Public {
+	p := s.Profiles.Current()
+	return profiles.Public{ID: p.ID, Name: p.Name, Color: p.Color}
 }

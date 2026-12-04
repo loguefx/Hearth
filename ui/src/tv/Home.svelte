@@ -175,6 +175,11 @@
     <button class="icon focusable" data-nav data-nav-id="top-settings" onclick={() => go({ name: 'settings' })} onfocus={() => ((heroOpen = true), leaveContinue())}>
       <Icon name="gear" size="1.5rem" /><span>Settings</span>
     </button>
+    {#if ui.state && ui.state.profileCount > 1}
+      <button class="me focusable" data-nav data-nav-id="top-profile" onclick={() => (ui.picker = true)} onfocus={() => ((heroOpen = true), leaveContinue())} aria-label="Switch profile ({ui.state.profile.name})" style="--c: {ui.state.profile.color}">
+        {[...ui.state.profile.name][0]?.toUpperCase()}
+      </button>
+    {/if}
     <span class="clock">{clock}</span>
   </header>
 
@@ -356,6 +361,23 @@
   .icon:focus {
     color: var(--bg);
     background: var(--text);
+  }
+  .me {
+    width: 3.25rem;
+    height: 3.25rem;
+    border-radius: 999px;
+    display: grid;
+    place-items: center;
+    font-size: 1.375rem;
+    font-weight: 700;
+    color: #101114;
+    background: var(--c);
+    margin-left: 0.25rem;
+  }
+  .me:focus {
+    box-shadow:
+      0 0 0 0.25rem var(--bg),
+      0 0 0 0.5rem var(--text);
   }
   .clock {
     text-shadow: 0 0.125rem 0.75rem rgb(0 0 0 / 0.5);

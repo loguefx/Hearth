@@ -54,6 +54,10 @@ type Settings struct {
 	Accent         string   `json:"accent"`      // "" (the theme's own) | blue | violet | rose | amber | green | teal
 	ArtTint        bool     `json:"artTint"`     // tint the accent from the artwork in view
 	Screensaver    int      `json:"screensaver"` // minutes idle before it starts; 0 = never
+	ProfilesAsk    bool     `json:"profilesAsk"` // "Who's watching?" when Hearth starts (with 2+ profiles)
+	TMDBKey        string   `json:"tmdbKey"`     // themoviedb.org key: Search finds films and shows on any service
+	TMDBSet        bool     `json:"tmdbSet"`     // (sent to the interface instead of the key)
+	Region         string   `json:"region"`      // country for "which service has it", e.g. "US"
 	ReduceMotion   bool     `json:"reduceMotion"`
 	NavSound       bool     `json:"navSound"`
 	Installed      []string `json:"installed"` // app ids in Home order
@@ -78,6 +82,8 @@ func Defaults() Settings {
 		TVName:         "Living Room",
 		Theme:          "dark",
 		Screensaver:    5,
+		ProfilesAsk:    true,
+		Region:         "US",
 		Installed:      []string{},
 		Hidden:         []string{},
 		Sources:        []string{},

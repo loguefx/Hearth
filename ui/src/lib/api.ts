@@ -19,6 +19,9 @@ export interface Settings {
   accent: '' | 'blue' | 'violet' | 'rose' | 'amber' | 'green' | 'teal';
   artTint: boolean;
   screensaver: number; // minutes, 0 = off
+  profilesAsk: boolean;
+  tmdbSet: boolean;
+  region: string;
   reduceMotion: boolean;
   navSound: boolean;
   installed: string[];
@@ -67,6 +70,16 @@ export interface State {
   mpv: boolean;
   remoteUrl: string;
   running: string[];
+  profile: Profile;
+  profileCount: number;
+}
+
+/** A Hearth profile: a person in this home (not an app account). */
+export interface Profile {
+  id: string;
+  name: string;
+  color: string;
+  jellyfinUser?: string;
 }
 
 export interface AppInfo {
@@ -165,7 +178,9 @@ export interface Tile {
 }
 
 export interface SearchResult {
-  kind: 'app' | 'jellyfin';
+  kind: 'app' | 'jellyfin' | 'title';
+  /** For films and shows (TMDB): the services that carry it; appId when Hearth has the app. */
+  services?: { appId?: string; name: string }[];
   id: string;
   title: string;
   subtitle: string;
@@ -324,7 +339,14 @@ export const api = {
   nowPlaying: () => get<NowPlaying | null>('/api/nowplaying'),
   seek: (position: number) => post('/api/player/seek', { position }),
   searchTV: (q: string) => post('/api/search/tv', { q }),
+  searchKey: (key: string) => post('/api/search/key', { key }),
+  searchOpen: (appId: string, title: string) => post('/api/search/open', { appId, title }),
   castAnswer: (id: string, allow: boolean) => post('/api/cast/answer', { id, allow }),
+  profiles: () => get<{ current: string; profiles: Profile[]; colors: string[] }>('/api/profiles'),
+  profileAdd: (name: string, color = '') => post<Profile>('/api/profiles', { name, color }),
+  profileUpdate: (id: string, patch: { name?: string; color?: string }) => post('/api/profiles/update', { id, ...patch }),
+  profileRemove: (id: string) => post('/api/profiles/remove', { id }),
+  profileSwitch: (id: string) => post('/api/profiles/switch', { id }),
   pairFinish: (id: string, code: string) =>
     post('/api/pair/finish', { id, code, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
   jfHome: () => get<JfHome>('/api/jellyfin/home'),

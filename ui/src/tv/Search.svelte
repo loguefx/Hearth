@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { api, type SearchResult } from '../lib/api';
-  import { appById, attempt, go, openApp, ui } from '../lib/store.svelte';
+  import { appById, attempt, go, openApp, showOpening, toast, ui } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
   import Keyboard from './Keyboard.svelte';
 
@@ -9,6 +9,7 @@
   let query = $state(untrack(() => q)); // a search sent from the phone remote
   let results = $state<SearchResult[]>([]);
   let loading = $state(false);
+  let broken = $state(new Set<string>()); // posters that failed to load: show the title instead
   let seq = 0;
 
   // Text typed on the phone remote lands in the search box.
@@ -35,7 +36,25 @@
     return () => clearTimeout(t);
   });
 
+  // A film or show (TMDB): open the service that has it, at its own search for the title.
+  function watchOn(r: SearchResult) {
+    const known = (r.services ?? []).filter((p) => p.appId && appById(p.appId));
+    const mine = known.filter((p) => appById(p.appId!)?.installed);
+    const go = (p: { appId?: string; name: string }) => {
+      showOpening(appById(p.appId!));
+      attempt(api.searchOpen(p.appId!, r.title), `Couldn't open ${p.name}`).then((ok) => !ok && (ui.opening = null));
+    };
+    if (!known.length) {
+      const names = (r.services ?? []).map((p) => p.name).join(', ');
+      return toast(`${r.title} isn't on a service Hearth has`, names ? `It's on ${names}.` : 'No streaming service carries it where you are.');
+    }
+    if (mine.length === 1) return go(mine[0]);
+    const list = mine.length ? [...mine, ...known.filter((p) => !mine.includes(p))] : known;
+    ui.menu = { title: `Watch ${r.title} on`, items: list.map((p) => ({ label: p.name + (appById(p.appId!)?.installed ? '' : ' (get the app)'), run: () => go(p) })) };
+  }
+
   async function open(r: SearchResult) {
+    if (r.kind === 'title') return watchOn(r);
     if (r.kind === 'app') {
       const a = appById(r.id);
       if (a?.installed || a?.builtin) return a && openApp(a);
@@ -65,8 +84,8 @@
       <div class="grid">
         {#each results as r (r.kind + r.id)}
           <button class="result focusable lift" data-nav data-nav-id={'res-' + r.id} onclick={() => open(r)}>
-            {#if r.artwork}
-              <img src={r.artwork} alt="" loading="lazy" />
+            {#if r.artwork && !broken.has(r.artwork)}
+              <img src={r.artwork} alt="" loading="lazy" onerror={() => (broken = new Set([...broken, r.artwork!]))} />
             {:else}
               <span class="ph" style="--c: {r.color ?? 'var(--surface-raised)'}; --ink: {r.ink ?? 'var(--text)'}">{r.title}</span>
             {/if}

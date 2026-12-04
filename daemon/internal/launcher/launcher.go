@@ -31,7 +31,8 @@ type Launcher struct {
 	Mode              string // sway | desktop
 	browser           string
 	browserIsChromium bool
-	profiles          string
+	profiles          string // browser data of each app (per Hearth profile)
+	shellProfile      string // the TV interface's own browser data
 	extDir            string
 	MaxRunning        func() int
 	extraFlags        []string
@@ -64,13 +65,14 @@ type proc struct {
 
 func New(log *slog.Logger, mode, dataDir, extDir string) *Launcher {
 	l := &Launcher{
-		log:        log.With("component", "launcher"),
-		Mode:       mode,
-		profiles:   filepath.Join(dataDir, "profiles"),
-		extDir:     extDir,
-		running:    map[string]*proc{},
-		ready:      make(chan struct{}, 1),
-		MaxRunning: func() int { return 2 },
+		log:          log.With("component", "launcher"),
+		Mode:         mode,
+		profiles:     filepath.Join(dataDir, "profiles"),
+		shellProfile: filepath.Join(dataDir, "profiles", "_shell"),
+		extDir:       extDir,
+		running:      map[string]*proc{},
+		ready:        make(chan struct{}, 1),
+		MaxRunning:   func() int { return 2 },
 	}
 	l.browser, l.browserIsChromium = findBrowser()
 	if mode == "sway" && !l.browserIsChromium {
@@ -172,9 +174,9 @@ func (l *Launcher) browserArgs(app catalog.App, url string) []string {
 	if !l.browserIsChromium {
 		return []string{"--new-window", url}
 	}
-	l.linkWidevine(filepath.Join(l.profiles, app.ID))
+	l.linkWidevine(l.appDir(app.ID))
 	args := []string{
-		"--user-data-dir=" + filepath.Join(l.profiles, app.ID),
+		"--user-data-dir=" + l.appDir(app.ID),
 		"--app=" + url,
 		"--class=sb-" + app.ID,
 		"--no-first-run", "--no-default-browser-check", "--noerrdialogs",
@@ -234,7 +236,7 @@ func (l *Launcher) superviseShell(shellURL string) {
 	for {
 		_ = l.swaymsg("workspace shell")
 		args := []string{
-			"--user-data-dir=" + filepath.Join(l.profiles, "_shell"),
+			"--user-data-dir=" + l.shellProfile,
 			"--app=" + shellURL, "--class=sb-shell", "--kiosk",
 			"--no-first-run", "--noerrdialogs", "--disable-session-crashed-bubble",
 			"--disable-infobars", "--disable-translate", "--ozone-platform-hint=auto",
@@ -407,7 +409,7 @@ func (l *Launcher) SignOut(id string) error {
 		return fmt.Errorf("invalid app")
 	}
 	l.Close(id)
-	dir := filepath.Join(l.profiles, id)
+	dir := l.appDir(id)
 	// Chromium can take a moment to let go of its files after it exits.
 	var err error
 	for i := 0; i < 10; i++ {
@@ -417,6 +419,23 @@ func (l *Launcher) SignOut(id string) error {
 		time.Sleep(300 * time.Millisecond)
 	}
 	return err
+}
+
+func (l *Launcher) appDir(id string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return filepath.Join(l.profiles, id)
+}
+
+// SetAppData switches to another Hearth profile's app sign-ins: every open app closes
+// first (it belongs to the previous person).
+func (l *Launcher) SetAppData(dir string) {
+	for _, id := range l.Running() {
+		l.Close(id)
+	}
+	l.mu.Lock()
+	l.profiles = dir
+	l.mu.Unlock()
 }
 
 func (l *Launcher) Running() []string {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import qrcode from 'qrcode-generator';
-  import { api, type BtDevice, type BtStatus, type DisplayStatus, type SoundOutput, type SoundStatus, type SystemInfo } from '../lib/api';
+  import { api, type Profile, type BtDevice, type BtStatus, type DisplayStatus, type SoundOutput, type SoundStatus, type SystemInfo } from '../lib/api';
   import { focusInitial } from '../lib/nav';
   import { connectJellyfin } from '../lib/jellyfin';
   import { pickZone, tzName, type TZInfo } from '../lib/timezone';
@@ -19,6 +19,7 @@
   let bt = $state<BtStatus | null>(null);
 
   const sections = [
+    { id: 'profiles', label: 'Profiles' },
     { id: 'display', label: 'Display' },
     { id: 'sound', label: 'Sound' },
     { id: 'bluetooth', label: 'Bluetooth' },
@@ -45,6 +46,38 @@
     if (current === 'display' && !disp) api.display().then((v) => (disp = v)).catch(() => {});
     if (current === 'bluetooth') api.bluetooth().then((v) => (bt = v)).catch(() => {});
   });
+
+  // --- profiles (Hearth's own users; not app accounts) ---
+  let people = $state<Profile[]>([]);
+  let colors = $state<string[]>([]);
+  $effect(() => {
+    void ui.profilesRev;
+    if (current === 'profiles') api.profiles().then((r) => ((people = r.profiles), (colors = r.colors)));
+  });
+  const colorNames: Record<string, string> = { '#7AA2FF': 'Blue', '#FF7AA8': 'Pink', '#FFB547': 'Amber', '#5FD68E': 'Green', '#B18CFF': 'Violet', '#4FD1D9': 'Teal', '#FF8A5C': 'Orange', '#E8E8E8': 'White' };
+  function profileMenu(p: Profile) {
+    const inUse = p.id === ui.state?.profile.id;
+    ui.menu = {
+      title: p.name,
+      items: [
+        ...(inUse ? [] : [{ label: `Switch to ${p.name}`, run: async () => { if (await attempt(api.profileSwitch(p.id))) { await loadState(); toast(`Hi, ${p.name}`, undefined, '👋'); } } }]),
+        { label: 'Rename', run: () => editText('Rename profile', p.name, async (v) => { await attempt(api.profileUpdate(p.id, { name: v })); }) },
+        {
+          label: 'Change colour',
+          run: () =>
+            setTimeout(() => {
+              ui.menu = {
+                title: `${p.name}'s colour`,
+                items: colors.map((c) => ({ label: (c === p.color ? '✓  ' : '') + (colorNames[c] ?? c), run: async () => { await attempt(api.profileUpdate(p.id, { color: c })); await loadState(); } })),
+              };
+            }, 0),
+        },
+        ...(inUse || people.length < 2
+          ? []
+          : [{ label: 'Remove profile', danger: true, run: async () => { if (await attempt(api.profileRemove(p.id))) toast(`${p.name} removed`, 'Their Continue watching and app sign-ins are deleted.'); } }]),
+      ],
+    };
+  }
 
   // --- display ---
   const accentNames: Record<string, string> = { '': 'Blue (default)', blue: 'Blue', violet: 'Violet', rose: 'Rose', amber: 'Amber', green: 'Green', teal: 'Teal' };
@@ -262,7 +295,23 @@
     {#if s && ui.state}
       <h2 class="pane-title">{sections.find((x) => x.id === current)?.label}</h2>
 
-      {#if current === 'display'}
+      {#if current === 'profiles'}
+        {#each people as p, i (p.id)}
+          <SettingRow
+            navId={i === 0 ? 'first-profiles' : 'prof-' + p.id}
+            label={p.name + (p.id === ui.state.profile.id ? ' (watching now)' : '')}
+            detail={p.jellyfinUser ? `Jellyfin: ${p.jellyfinUser}` : 'No Jellyfin sign-in linked'}
+            value={colorNames[p.color] ?? ''}
+            onclick={() => profileMenu(p)}
+          />
+        {/each}
+        {#if people.length < 8}
+          <SettingRow label="Add profile" detail="Everyone in your home can have their own Continue watching and app sign-ins." onclick={() => editText('New profile', '', async (v) => { await attempt(api.profileAdd(v), "Couldn't add the profile"); })} />
+        {/if}
+        <SettingRow label="Ask who's watching" detail="Show the profile picker when Hearth starts (with two or more profiles)." toggle={s.profilesAsk} onclick={() => set({ profilesAsk: !s.profilesAsk })} />
+        <p class="note dim">Profiles are people in this home, not app accounts. Each profile signs in to Netflix, YouTube and the rest separately, and links its own Jellyfin account by signing in to Jellyfin while it's in use.</p>
+
+      {:else if current === 'display'}
         <SettingRow navId="first-display" label="Theme" value={s.theme === 'dark' ? 'Dark' : 'Light'} onclick={() => set({ theme: s.theme === 'dark' ? 'light' : 'dark' })} />
         <SettingRow label="Accent colour" value={accentNames[s.accent || '']} detail="The colour of highlights, progress bars and buttons." onclick={pickAccent} />
         <SettingRow label="Match artwork" detail="Highlights take on the colours of what's on screen." toggle={s.artTint} onclick={() => set({ artTint: !s.artTint })} />
@@ -385,7 +434,18 @@
         <SettingRow label="Browser engine" value={ui.state.browser.name ? ui.state.browser.name + (ui.state.browser.chromium ? '' : ' (limited)') : 'Not installed'} />
 
       {:else if current === 'privacy'}
-        <SettingRow navId="first-privacy" label="Remember what I watch" detail="Powers Continue watching for streaming apps and local files. Stored only on this device." toggle={s.historyEnabled} onclick={() => set({ historyEnabled: !s.historyEnabled })} />
+        <SettingRow
+          navId="first-privacy"
+          label="Find films and shows on any service"
+          value={s.tmdbSet ? 'On' : 'Off'}
+          detail="Search also lists films and shows from The Movie Database and which of your services has them. Needs a free API key from themoviedb.org; what you search for is sent to TMDB."
+          onclick={() =>
+            editText('TMDB API key', '', async (v) => {
+              if (await attempt(api.searchKey(v), "That key didn't work")) toast(v ? 'Search now finds films and shows' : 'TMDB search is off');
+            }, true, 'Paste the API key (or read access token) from themoviedb.org → Settings → API. Leave empty to turn it off.')}
+        />
+        <SettingRow label="Country" value={s.region} detail="Which country's streaming catalogue to check." onclick={() => editText('Country (two letters, e.g. US, GB, CA)', s.region, (v) => set({ region: v }))} />
+        <SettingRow label="Remember what I watch" detail="Powers Continue watching for streaming apps and local files. Stored only on this device." toggle={s.historyEnabled} onclick={() => set({ historyEnabled: !s.historyEnabled })} />
         {#each installedWeb as a}
           <SettingRow
             label={a.name}

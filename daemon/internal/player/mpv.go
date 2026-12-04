@@ -25,7 +25,7 @@ var osdScript []byte
 type Request struct {
 	URL        string
 	Title      string
-	Artwork    string // shown on the phone remote's now-playing card
+	Artwork    string  // shown on the phone remote's now-playing card
 	Start      float64 // seconds
 	OnProgress func(pos, dur float64, paused bool)
 	OnStop     func(pos, dur float64)
