@@ -24,7 +24,8 @@ type Casting struct {
 	AirPlay  bool   `json:"airplay"`
 	DLNA     bool   `json:"dlna"`
 	Jellyfin bool   `json:"jellyfin"`
-	Guests   string `json:"guests"` // ask | allow | block
+	Spotify  bool   `json:"spotify"` // Spotify Connect (librespot)
+	Guests   string `json:"guests"`  // ask | allow | block
 }
 
 // Display holds the chosen screen mode; "" means automatic (the TV's preferred mode).
@@ -104,7 +105,7 @@ func Defaults() Settings {
 			Enabled: true, PowerOnTV: true, SwitchInput: true,
 			PauseOnTVOff: true, StandbyTVOnPowerOff: false, VolumeViaTV: true,
 		},
-		Casting: Casting{YouTube: true, AirPlay: true, DLNA: true, Jellyfin: true, Guests: "ask"},
+		Casting: Casting{YouTube: true, AirPlay: true, DLNA: true, Jellyfin: true, Spotify: true, Guests: "ask"},
 		Updates: Updates{Auto: true, Channel: "stable"},
 		Standby: Standby{WithTV: true, IdleHours: 4, DeepMins: 30},
 	}

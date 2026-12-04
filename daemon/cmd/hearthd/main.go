@@ -2,7 +2,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -53,6 +55,7 @@ func main() {
 		uiDir   = flag.String("ui", "", "serve the UI from this directory instead of the embedded copy")
 		shell   = flag.Bool("shell", false, "launch the TV shell in a kiosk browser window (the device image sets this)")
 		lan     = flag.Bool("lan-shell", false, "with -dev: serve the TV interface to any device on the network, unpaired (testing only)")
+		event   = flag.String("event", "", "internal: forward a receiver's event to the running hearthd (spotify)")
 		ctl     = flag.String("ctl", "", "send an action to the running hearthd and exit: home | menu | back | playpause")
 	)
 	flag.Parse()
@@ -62,6 +65,9 @@ func main() {
 	}
 	if *ctl != "" {
 		os.Exit(control(*listen, *dataDir, *ctl))
+	}
+	if *event == "spotify" {
+		os.Exit(spotifyEvent(*listen, *dataDir))
 	}
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -189,7 +195,7 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	go func() {
 		busy := filepath.Join(runDir, "busy")
 		for {
-			if fg := launch.Foreground(); play.Playing() || (fg != "" && fg != "shell") {
+			if fg := launch.Foreground(); play.Playing() || srv.MusicPlaying() || (fg != "" && fg != "shell") {
 				_ = os.WriteFile(busy, nil, 0o644)
 			} else {
 				_ = os.Remove(busy)
@@ -297,6 +303,15 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 			},
 		}
 		go ap.Run(ctx)
+
+		self, _ := os.Executable()
+		sp := &cast.Spotify{
+			Log: log.With("component", "spotify"), RunDir: runDir, Cache: filepath.Join(dataDir, "spotify"),
+			Name:    func() string { return settings.Get().TVName },
+			Enabled: func() bool { return settings.Get().Casting.Spotify },
+			OnEvent: []string{self, "-event", "spotify", "-listen", listen, "-data", dataDir},
+		}
+		go sp.Run(ctx)
 	}
 
 	httpSrv := &http.Server{Addr: listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
@@ -382,5 +397,34 @@ func control(listen, dataDir, action string) int {
 		fmt.Fprintln(os.Stderr, "hearthd said", resp.Status)
 		return 1
 	}
+	return 0
+}
+
+// spotifyEvent runs as librespot's --onevent program: it passes the event (in environment
+// variables) on to the running hearthd.
+func spotifyEvent(listen, dataDir string) int {
+	_, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		port = "7300"
+	}
+	ev := map[string]string{}
+	for _, k := range []string{"PLAYER_EVENT", "NAME", "ARTISTS", "ALBUM", "COVERS", "DURATION_MS", "POSITION_MS", "CLIENT_NAME", "TRACK_ID", "URI"} {
+		if v := os.Getenv(k); v != "" {
+			ev[strings.ToLower(k)] = v
+		}
+	}
+	if ev["player_event"] == "" {
+		return 0
+	}
+	_, key := api.LoadSecrets(filepath.Join(dataDir, "secrets.json"))
+	b, _ := json.Marshal(ev)
+	req, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+port+"/api/spotify/event", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Hearth-Key", key)
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	if err != nil {
+		return 1
+	}
+	resp.Body.Close()
 	return 0
 }

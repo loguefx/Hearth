@@ -12,6 +12,7 @@
   import Overlays from './Overlays.svelte';
   import ProfilePicker from './ProfilePicker.svelte';
   import Calibrate from './Calibrate.svelte';
+  import MusicScreen from './MusicScreen.svelte';
   import Screensaver from './Screensaver.svelte';
   import Search from './Search.svelte';
   import Settings from './Settings.svelte';
@@ -96,6 +97,7 @@
   {#if ui.picker && ui.state?.settings.setupDone}<ProfilePicker />{/if}
   <Overlays />
   {#if ui.calibrate}<Calibrate />{/if}
+  {#if ui.spotify?.active && ui.spotify.title && ui.musicHidden !== ui.spotify.title && ui.state?.settings.setupDone && !ui.standby}<MusicScreen />{/if}
   <Screensaver />
   {#if ui.standby}<div class="standby" aria-hidden="true"></div>{/if}
 </main>

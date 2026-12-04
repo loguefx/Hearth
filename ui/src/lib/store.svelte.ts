@@ -1,5 +1,5 @@
 // Global UI state, view routing and the live event stream from hearthd.
-import { api, ApiError, type AppInfo, type State, type Tile, type UpdateStatus } from './api';
+import { api, ApiError, type AppInfo, type SpotifyNow, type State, type Tile, type UpdateStatus } from './api';
 import { connectJellyfin } from './jellyfin';
 import { action, focusInitial, setNavSound } from './nav';
 
@@ -56,6 +56,9 @@ export const ui = $state({
   played: 0,
   // The "Opening Netflix" splash shown while an app's window starts.
   opening: null as AppInfo | null,
+  /** Spotify Connect: what plays (the Now playing screen), and the song it was hidden for. */
+  spotify: null as SpotifyNow | null,
+  musicHidden: '',
   /** Bumped when linked TVs change. */
   peersRev: 0,
   /** The phone setting the TV up (first-boot setup from a phone). */
@@ -321,6 +324,9 @@ export function connectEvents() {
       case 'toast':
         toast(ev.data.title, ev.data.detail);
         break;
+      case 'spotify':
+        ui.spotify = ev.data;
+        break;
       case 'peers':
         ui.peersRev++;
         break;
@@ -374,7 +380,7 @@ export function connectEvents() {
 }
 
 export async function refreshAll() {
-  await Promise.allSettled([loadState(), loadCatalog(), loadContinue(), api.update().then((u) => (ui.update = u))]);
+  await Promise.allSettled([loadState(), loadCatalog(), loadContinue(), api.update().then((u) => (ui.update = u)), api.spotify().then((v) => (ui.spotify = v))]);
   // First paint happens before data arrives; give focus to the right tile once it has.
   setTimeout(() => {
     if (document.activeElement === document.body) focusInitial(ui.focusId);

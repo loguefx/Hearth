@@ -21,7 +21,7 @@ COMMON=(
   network-manager wpasupplicant iw wireless-regdb avahi-daemon libnss-mdns
   sway swaybg polkitd plymouth
   chromium mpv v4l-utils inputattach
-  pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth bluez shairport-sync
+  pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth bluez shairport-sync libpulse0
   fonts-noto-core fonts-noto-color-emoji fonts-inter
   libgl1-mesa-dri mesa-va-drivers
   unattended-upgrades cloud-guest-utils e2fsprogs zram-tools initramfs-tools rsync
@@ -72,6 +72,20 @@ log "Adding Hearth"
 cp -a --no-preserve=ownership "$SRC/os/overlay/common/." "$ROOT/"
 cp -a --no-preserve=ownership "$SRC/os/overlay/$TARGET/." "$ROOT/"
 install -D -m 0755 "$SRC/build/hearthd-$ARCH" "$ROOT/opt/hearth/bin/hearthd"
+
+# Spotify Connect receiver: librespot (not packaged by Debian), from raspotify's release,
+# pinned and checked. Only the librespot program is used; hearthd runs it.
+LIBRESPOT_REL=0.48.4
+LIBRESPOT_DEB="raspotify_${LIBRESPOT_REL}.librespot.v0.8.0-99b6088_${ARCH}.deb"
+case "$ARCH" in
+  amd64) LIBRESPOT_SHA=7b228feb0623bf0f9b65904961ad3ad9df8e1f4b07a002ab2388e1ee9385eeed ;;
+  arm64) LIBRESPOT_SHA=4d272678f475ad18961563951b6c36e5395c8a85b8d5607d1e3e9f94671108e2 ;;
+esac
+log "Spotify Connect receiver (librespot from raspotify $LIBRESPOT_REL)"
+curl -fsSL -o "$WORK/$LIBRESPOT_DEB" "https://github.com/dtcooper/raspotify/releases/download/$LIBRESPOT_REL/$LIBRESPOT_DEB"
+echo "$LIBRESPOT_SHA  $WORK/$LIBRESPOT_DEB" | sha256sum -c -
+rm -rf "$WORK/librespot" && dpkg-deb -x "$WORK/$LIBRESPOT_DEB" "$WORK/librespot"
+install -m 0755 "$WORK/librespot/usr/bin/librespot" "$ROOT/usr/bin/librespot"
 
 cat > "$ROOT/tmp/setup.sh" <<'SETUP'
 set -eux

@@ -42,7 +42,7 @@ export interface Settings {
     volumeViaTV: boolean;
     device: string;
   };
-  casting: { youtube: boolean; airplay: boolean; dlna: boolean; jellyfin: boolean; guests: 'ask' | 'allow' | 'block' };
+  casting: { youtube: boolean; airplay: boolean; dlna: boolean; jellyfin: boolean; spotify: boolean; guests: 'ask' | 'allow' | 'block' };
   updates: { auto: boolean; channel: 'stable' | 'beta'; feed: string };
 }
 
@@ -114,6 +114,19 @@ export interface NowPlaying {
   duration: number;
   paused: boolean;
   seekable: boolean;
+}
+
+/** Spotify Connect: what's playing on the TV. */
+export interface SpotifyNow {
+  active: boolean;
+  playing: boolean;
+  title: string;
+  artists: string;
+  album: string;
+  cover?: string;
+  client?: string;
+  duration: number;
+  position: number;
 }
 
 export interface SoundOutput {
@@ -369,6 +382,7 @@ export const api = {
   togetherStart: (itemId: string) => post('/api/together/start', { itemId }),
   togetherJoin: (groupId: string) => post('/api/together/join', { groupId }),
   togetherLeave: () => post('/api/together/leave'),
+  spotify: () => get<SpotifyNow>('/api/spotify'),
   peersMove: (to: string) => post('/api/peers/move', { to }),
   setupStop: () => post('/api/setup/stop'),
   standbyState: () => get<{ standby: boolean; deepSleep: boolean }>('/api/standby'),

@@ -63,9 +63,10 @@ type Server struct {
 
 	Peers *peers.Store // the other Hearth TVs in the house
 	peer  peerState
-	tg    together   // watch together (Jellyfin SyncPlay)
-	sb    standby    // instant-on standby state
-	setup setupState // phone setup (and its hotspot)
+	tg    together     // watch together (Jellyfin SyncPlay)
+	sp    spotifyState // Spotify Connect: what plays
+	sb    standby      // instant-on standby state
+	setup setupState   // phone setup (and its hotspot)
 
 	castMu      sync.Mutex
 	castDecided map[string]bool      // guest address → allowed (answered on the TV)
@@ -186,6 +187,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/timezone", s.timezone)
 	api.HandleFunc("GET /api/system/slots", s.systemSlots)
 	api.HandleFunc("POST /api/sdk/{call}", s.sdkCall)
+	api.HandleFunc("GET /api/spotify", s.spotifyGet)
+	api.HandleFunc("POST /api/spotify/event", s.spotifyEvent)
 	api.HandleFunc("GET /api/together", s.togetherState)
 	api.HandleFunc("POST /api/together/start", s.togetherStart)
 	api.HandleFunc("POST /api/together/join", s.togetherJoin)

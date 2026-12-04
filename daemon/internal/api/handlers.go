@@ -1307,6 +1307,11 @@ func (s *Server) nowPlaying(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, out)
 		return
 	}
+	if sp := s.spotifyNow(); sp.Active && sp.Title != "" {
+		writeJSON(w, np{NowPlaying: player.NowPlaying{Title: sp.Title, Artwork: sp.Cover, Position: sp.Position, Duration: sp.Duration, Paused: !sp.Playing},
+			Subtitle: sp.Artists, App: "Spotify"})
+		return
+	}
 	fg := s.Launcher.Foreground()
 	for _, e := range s.Watch.List() {
 		if e.AppID == fg && time.Since(e.UpdatedAt) < 30*time.Second {

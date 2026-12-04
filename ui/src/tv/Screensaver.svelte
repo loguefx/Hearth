@@ -38,7 +38,7 @@
   $effect(() => {
     if (!minutes) return;
     const t = setInterval(() => {
-      if (!active && !ui.opening && !ui.standby && Date.now() - last > minutes * 60_000) start();
+      if (!active && !ui.opening && !ui.standby && !ui.spotify?.playing && Date.now() - last > minutes * 60_000) start();
     }, 10_000);
     return () => clearInterval(t);
   });

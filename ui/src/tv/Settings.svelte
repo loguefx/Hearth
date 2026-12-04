@@ -427,6 +427,7 @@
         <SettingRow label="YouTube" detail="Cast from the YouTube app on any phone." toggle={s.casting.youtube} onclick={() => set({ casting: { youtube: !s.casting.youtube } })} />
         <SettingRow label="AirPlay" detail="From iPhone, iPad and Mac." toggle={s.casting.airplay} onclick={() => set({ casting: { airplay: !s.casting.airplay } })} />
         <SettingRow label="DLNA / UPnP" detail="From most Android apps and media servers." toggle={s.casting.dlna} onclick={() => set({ casting: { dlna: !s.casting.dlna } })} />
+        <SettingRow label="Spotify Connect" detail="Pick this TV in the Spotify app's device list (Spotify Premium)." toggle={s.casting.spotify} onclick={() => set({ casting: { ...s.casting, spotify: !s.casting.spotify } })} />
         <SettingRow label="Jellyfin “Play on”" toggle={s.casting.jellyfin} onclick={() => set({ casting: { jellyfin: !s.casting.jellyfin } })} />
         <SettingRow label="Guests (unpaired devices)" value={guestLabels[s.casting.guests]} onclick={() => set({ casting: { guests: nextGuest[s.casting.guests] } })} />
         <p class="note dim">Phones on the same Wi-Fi see “{s.tvName}” in the YouTube app's cast button, in DLNA apps such as BubbleUPnP and Windows' “Cast to device”, in the Jellyfin app, and as an AirPlay speaker on Apple devices. You can also send links from the Hearth phone remote.</p>
