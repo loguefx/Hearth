@@ -4,6 +4,22 @@
 -- Down (or the menu button) opens Subtitles / Audio / Speed.
 local mp = require 'mp'
 local assdraw = require 'mp.assdraw'
+local utils = require 'mp.utils'
+
+-- Skip intro / up next: hearthd passes a JSON file with the intro/recap stretches, where
+-- the credits start and the next episode (script-opts hearth-extras=<path>).
+local opts = { extras = '' }
+require('mp.options').read_options(opts, 'hearth')
+local extras = { skips = {}, credits = 0 }
+if opts.extras ~= '' then
+  local f = io.open(opts.extras, 'r')
+  if f then
+    extras = utils.parse_json(f:read('*a')) or extras
+    f:close()
+  end
+end
+extras.skips = extras.skips or {}
+local UPNEXT_SECONDS = 10
 
 local W, H = 1920, 1080
 local X1, X2 = 120, 1800       -- progress bar ends
@@ -22,6 +38,8 @@ local visible = false
 local hide_timer, commit_timer
 local pending = nil            -- { base = seconds, delta = seconds }
 local menu = nil               -- { title, items = { {label, on, run} }, sel, parent }
+local upnext = nil             -- { left = seconds } while the up-next countdown runs
+local upnext_dismissed = false -- Back pressed on the card: let the credits play
 
 -- ---------- helpers ----------
 
@@ -78,6 +96,24 @@ local function position()
   return mp.get_property_number('time-pos') or 0
 end
 local function paused() return mp.get_property_bool('pause') end
+
+-- The intro/recap being played right now, if any (gone 1.5 s before its end).
+local function current_skip()
+  local pos = mp.get_property_number('time-pos') or 0
+  for _, k in ipairs(extras.skips) do
+    if pos >= k.start and pos < k['end'] - 1.5 then return k end
+  end
+  return nil
+end
+
+-- Where the up-next card appears: the credits, else 25 s before the end.
+local function upnext_at()
+  if not extras.next then return nil end
+  local dur = duration()
+  if extras.credits and extras.credits > 0 then return extras.credits end
+  if dur and dur > 120 then return dur - 25 end
+  return nil
+end
 
 -- ---------- drawing ----------
 
@@ -190,6 +226,34 @@ local function render()
   end
 
   if menu then draw_menu(out) end
+
+  -- "Skip intro": a pill on the right, above where the progress bar sits.
+  local k = not menu and not upnext and current_skip()
+  if k then
+    local label = k.label or 'Skip intro'
+    local bw, bh = 72 + #label * 17, 76
+    local x2, y2 = X2, BAR_Y - 110
+    shape(out, '000000', '70', '\\blur30', function(a) rrect(a, x2 - bw - 10, y2 - bh - 4, x2 + 10, y2 + 16, 40) end)
+    shape(out, TEXT, '00', '', function(a) rrect(a, x2 - bw, y2 - bh, x2, y2, 38) end)
+    text(out, 5, x2 - bw / 2, y2 - bh / 2, 32, '120F0E', esc(label), '\\b1')
+  end
+
+  -- Up next: a card with the next episode and a countdown bar.
+  if upnext and not menu then
+    local cw, ch = 620, 230
+    local x1, y1 = X2 - cw, BAR_Y - 140 - ch
+    shape(out, '000000', '50', '\\blur40', function(a) rrect(a, x1 - 20, y1 - 20, x1 + cw + 20, y1 + ch + 20, 40) end)
+    shape(out, '1E1A17', '08', '', function(a) rrect(a, x1, y1, x1 + cw, y1 + ch, 26) end)
+    text(out, 7, x1 + 36, y1 + 30, 24, ACCENT, 'UP NEXT', '\\b1\\fsp3')
+    text(out, 7, x1 + 36, y1 + 66, 28, DIM, esc(extras.next.subtitle or ''))
+    text(out, 7, x1 + 36, y1 + 102, 38, TEXT, esc(extras.next.title or ''), '\\b1\\q2')
+    local n = math.max(0, math.ceil(upnext.left))
+    text(out, 1, x1 + 36, y1 + ch - 30, 26, DIM, 'OK  Play now   ·   Back  Keep watching')
+    text(out, 3, x1 + cw - 36, y1 + ch - 30, 26, TEXT, paused() and 'Paused' or ('in ' .. n .. ' s'), '\\b1')
+    local frac = 1 - upnext.left / UPNEXT_SECONDS
+    shape(out, TEXT, 'C0', '', function(a) rrect(a, x1 + 26, y1 + ch - 12, x1 + cw - 26, y1 + ch - 6, 3) end)
+    shape(out, ACCENT, '00', '', function(a) rrect(a, x1 + 26, y1 + ch - 12, x1 + 26 + (cw - 52) * frac, y1 + ch - 6, 3) end)
+  end
 
   ov.data = table.concat(out, '\n')
   ov:update()
@@ -373,13 +437,27 @@ bind('down', function()
   else show() end
 end)
 bind('menu', function() if menu then close_menu() else open_main() end end)
+local function play_next()
+  mp.commandv('quit', '42') -- hearthd starts the next episode
+end
+
 bind('ok', function()
   if menu then return menu_key('ok') end
   if pending then return commit() end
+  if upnext then return play_next() end
+  local k = current_skip()
+  if k then
+    mp.commandv('seek', tostring(k['end']), 'absolute+exact')
+    return
+  end
   mp.command('cycle pause')
 end)
 bind('back', function()
   if menu then return menu_key('back') end
+  if upnext then
+    upnext, upnext_dismissed = nil, true
+    return render()
+  end
   if pending then
     pending = nil
     if commit_timer then commit_timer:kill() end
@@ -403,7 +481,32 @@ mp.observe_property('paused-for-cache', 'bool', function() if visible then rende
 mp.register_event('file-loaded', show)
 mp.register_event('seek', function() if visible then render() end end)
 
--- Keep the clock under the bar ticking while it's up.
-mp.add_periodic_timer(0.5, function()
-  if visible and not pending then render() end
+-- Keep the clock under the bar ticking while it's up, and run the skip / up-next logic.
+local last_skip = nil
+local TICK = 0.25
+mp.add_periodic_timer(TICK, function()
+  local changed = false
+  local k = current_skip()
+  if k ~= last_skip then last_skip, changed = k, true end
+
+  local at = upnext_at()
+  local pos = mp.get_property_number('time-pos') or 0
+  if at and pos < at - 1 then
+    upnext_dismissed = false -- seeked back before the credits: offer it again later
+    if upnext then upnext, changed = nil, true end
+  elseif at and pos >= at and not upnext and not upnext_dismissed and not pending then
+    upnext, changed = { left = UPNEXT_SECONDS }, true
+  end
+  if upnext and not paused() and not menu then
+    upnext.left = upnext.left - TICK
+    changed = true
+    if upnext.left <= 0 then return play_next() end
+  end
+
+  if changed or (visible and not pending) then render() end
+end)
+
+-- The episode ended during the countdown: go straight on to the next one.
+mp.add_hook('on_after_end_file', 50, function()
+  if upnext and not upnext_dismissed then play_next() end
 end)

@@ -5,6 +5,7 @@ import (
 	"bufio"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -27,7 +28,32 @@ type Request struct {
 	Start      float64 // seconds
 	OnProgress func(pos, dur float64, paused bool)
 	OnStop     func(pos, dur float64)
+	// Skip-intro / up-next information for the overlay (nil: none).
+	Extras *Extras
+	// OnNext plays the next episode when the up-next countdown finishes (or OK is pressed).
+	OnNext func()
 }
+
+// Extras tell the overlay where intros and credits are and what comes next.
+type Extras struct {
+	Skips   []Skip  `json:"skips"`
+	Credits float64 `json:"credits"` // where "Up next" appears; 0 = 25 s before the end
+	Next    *Next   `json:"next,omitempty"`
+}
+
+type Skip struct {
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+	Label string  `json:"label"`
+}
+
+type Next struct {
+	Title    string `json:"title"`    // "The Sound of Rain"
+	Subtitle string `json:"subtitle"` // "S1 E2"
+}
+
+// exitNext is the exit code the overlay uses for "play the next episode now".
+const exitNext = 42
 
 type Player struct {
 	log        *slog.Logger
@@ -96,6 +122,12 @@ func (p *Player) Play(req Request) error {
 	if req.Start > 5 {
 		args = append(args, fmt.Sprintf("--start=%.0f", req.Start))
 	}
+	info := filepath.Join(p.runDir, "extras-"+strconv.Itoa(gen)+".json")
+	if req.Extras != nil {
+		if b, err := json.Marshal(req.Extras); err == nil && os.WriteFile(info, b, 0o600) == nil {
+			args = append(args, "--script-opts-append=hearth-extras="+info)
+		}
+	}
 	args = append(args, "--", req.URL)
 	cmd := exec.Command("mpv", args...)
 	p.cmd, p.sock = cmd, sock
@@ -139,18 +171,29 @@ func (p *Player) Play(req Request) error {
 		}
 	}()
 	go func() {
-		_ = cmd.Wait()
+		err := cmd.Wait()
 		close(done)
 		os.Remove(sock)
+		os.Remove(info)
+		var ee *exec.ExitError
+		next := errors.As(err, &ee) && ee.ExitCode() == exitNext && req.OnNext != nil
 		p.mu.Lock()
-		cur := p.gen == gen
-		if cur {
+		if p.gen == gen {
 			p.cmd = nil
 		}
 		p.mu.Unlock()
 		if req.OnStop != nil {
+			if next && dur > 0 {
+				pos = dur // went on to the next episode: this one counts as watched
+			}
 			req.OnStop(pos, dur)
 		}
+		if next {
+			req.OnNext() // starts the next mpv straight away: no flash of Home in between
+		}
+		p.mu.Lock()
+		cur := p.gen == gen
+		p.mu.Unlock()
 		if cur && p.After != nil {
 			p.After()
 		}

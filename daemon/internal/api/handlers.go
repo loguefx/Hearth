@@ -564,9 +564,28 @@ func (s *Server) playJellyfinAt(id string, startAt float64, hasStart bool) error
 		title = fmt.Sprintf("%s · S%d E%d · %s", it.SeriesName, it.SeasonNumber, it.EpisodeNumber, it.Name)
 	}
 	_ = s.Jellyfin.Report(ctx, "start", it.ID, start, false)
+	// Skip intro / up next: markers and the following episode (quick lookups; playback
+	// starts without them if the server is slow).
+	mctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	m := s.Jellyfin.Markers(mctx, it.ID, it.Duration())
+	nextEp, hasNext := s.Jellyfin.NextEpisode(mctx, it)
+	cancel()
+	extras := &player.Extras{Credits: m.Credits}
+	for _, k := range m.Skips {
+		extras.Skips = append(extras.Skips, player.Skip{Start: k.Start, End: k.End, Label: k.Label})
+	}
+	var onNext func()
+	if hasNext {
+		extras.Next = &player.Next{Title: nextEp.Name, Subtitle: fmt.Sprintf("S%d E%d", nextEp.SeasonNumber, nextEp.EpisodeNumber)}
+		onNext = func() {
+			if err := s.playJellyfinAt(nextEp.ID, 0, false); err != nil {
+				s.notice("Couldn't play the next episode", err.Error())
+			}
+		}
+	}
 	s.wakeTV()
 	return s.Player.Play(player.Request{
-		URL: s.Jellyfin.StreamURL(it.ID), Title: title, Start: start,
+		URL: s.Jellyfin.StreamURL(it.ID), Title: title, Start: start, Extras: extras, OnNext: onNext,
 		OnProgress: func(pos, dur float64, paused bool) { _ = s.Jellyfin.Report(ctx, "progress", it.ID, pos, paused) },
 		OnStop: func(pos, dur float64) {
 			_ = s.Jellyfin.Report(ctx, "stop", it.ID, pos, false)
