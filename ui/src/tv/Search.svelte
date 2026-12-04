@@ -38,9 +38,10 @@
 
   // A film or show (TMDB): open the service that has it, at its own search for the title.
   function watchOn(r: SearchResult) {
-    const known = (r.services ?? []).filter((p) => p.appId && appById(p.appId));
-    const mine = known.filter((p) => appById(p.appId!)?.installed);
-    const go = (p: { appId?: string; name: string }) => {
+    const known = (r.services ?? []).filter((p) => p.itemId || (p.appId && appById(p.appId)));
+    const mine = known.filter((p) => p.itemId || appById(p.appId!)?.installed);
+    const openOn = (p: { appId?: string; name: string; itemId?: string }) => {
+      if (p.itemId) return go({ name: 'jf-item', id: p.itemId }); // your own copy
       showOpening(appById(p.appId!));
       attempt(api.searchOpen(p.appId!, r.title), `Couldn't open ${p.name}`).then((ok) => !ok && (ui.opening = null));
     };
@@ -48,9 +49,9 @@
       const names = (r.services ?? []).map((p) => p.name).join(', ');
       return toast(`${r.title} isn't on a service Hearth has`, names ? `It's on ${names}.` : 'No streaming service carries it where you are.');
     }
-    if (mine.length === 1) return go(mine[0]);
+    if (mine.length === 1) return openOn(mine[0]);
     const list = mine.length ? [...mine, ...known.filter((p) => !mine.includes(p))] : known;
-    ui.menu = { title: `Watch ${r.title} on`, items: list.map((p) => ({ label: p.name + (appById(p.appId!)?.installed ? '' : ' (get the app)'), run: () => go(p) })) };
+    ui.menu = { title: `Watch ${r.title} on`, items: list.map((p) => ({ label: p.name + (p.itemId || appById(p.appId!)?.installed ? '' : ' (get the app)'), run: () => openOn(p) })) };
   }
 
   async function open(r: SearchResult) {

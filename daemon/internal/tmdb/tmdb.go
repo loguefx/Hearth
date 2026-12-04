@@ -31,6 +31,8 @@ type Title struct {
 type Provider struct {
 	AppID string `json:"appId,omitempty"`
 	Name  string `json:"name"`
+	// ItemID: the title in your own Jellyfin library (AppID "jellyfin").
+	ItemID string `json:"itemId,omitempty"`
 }
 
 // apps maps TMDB provider ids to Hearth catalog apps.

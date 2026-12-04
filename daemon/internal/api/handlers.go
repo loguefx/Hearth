@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"hearth/internal/catalog"
 	"hearth/internal/clock"
@@ -843,10 +844,23 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 			out = append(out, result{Kind: "app", ID: a.ID, Title: a.Name, Subtitle: "App", Color: a.Color, Ink: a.Ink})
 		}
 	}
+	// Films and shows in the Jellyfin library, by name and year: a TMDB result for the same
+	// title offers "Your library" first instead of being listed twice.
+	type libItem struct {
+		id   string
+		year int
+	}
+	library := map[string][]libItem{}
+	libIndex := map[string]int{} // jellyfin id → position in out
 	if s.Jellyfin.Connected() {
 		items, err := s.Jellyfin.Search(r.Context(), q)
 		if err == nil {
 			for _, it := range items {
+				if it.Type == "Movie" || it.Type == "Series" {
+					k := normTitle(it.Name)
+					library[k] = append(library[k], libItem{it.ID, it.ProductionYear})
+					libIndex[it.ID] = len(out)
+				}
 				res := result{Kind: "jellyfin", ID: it.ID, Title: it.Name, Subtitle: it.Type + " · Jellyfin"}
 				if it.Type == "Episode" {
 					res.Subtitle = fmt.Sprintf("%s · S%d E%d · Jellyfin", it.SeriesName, it.SeasonNumber, it.EpisodeNumber)
@@ -863,22 +877,46 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 		titles, err := s.TMDB.Search(ctx, st.TMDBKey, q, st.Region, st.Language)
 		cancel()
+		merged := map[int]bool{}
 		for _, t := range titles {
+			// Your library first, then services you have the app for, then the rest.
+			t.Services = orderServices(t.Services, st.Installed)
+			for _, li := range library[normTitle(t.Name)] {
+				if y, _ := strconv.Atoi(t.Year); li.year == 0 || y == 0 || abs(li.year-y) <= 1 {
+					t.Services = append([]tmdb.Provider{{AppID: "jellyfin", Name: "Your library", ItemID: li.id}}, t.Services...)
+					merged[libIndex[li.id]] = true
+					break
+				}
+			}
 			sub := t.Year
 			if t.Type == "tv" {
 				sub = strings.TrimSpace(sub + " · Series")
 			}
-			if len(t.Services) > 0 {
+			svc := t.Services
+			if len(svc) > 0 && svc[0].ItemID != "" {
+				sub += " · In your library"
+				svc = svc[1:]
+			}
+			if len(svc) > 0 {
 				names := []string{}
-				for _, p := range t.Services[:min(3, len(t.Services))] {
+				for _, p := range svc[:min(3, len(svc))] {
 					names = append(names, p.Name)
 				}
-				sub += " · On " + strings.Join(names, ", ")
-			} else {
+				sub += map[bool]string{true: " · Also on ", false: " · On "}[len(svc) < len(t.Services)] + strings.Join(names, ", ")
+			} else if len(t.Services) == 0 {
 				sub += " · Not on a streaming service here"
 			}
 			out = append(out, result{Kind: "title", ID: fmt.Sprintf("tmdb-%s-%d", t.Type, t.ID), Title: t.Name,
 				Subtitle: strings.TrimPrefix(sub, " · "), Artwork: t.Poster, Services: t.Services})
+		}
+		if len(merged) > 0 { // the library entries now inside a TMDB result
+			kept := out[:0]
+			for i, res := range out {
+				if !merged[i] {
+					kept = append(kept, res)
+				}
+			}
+			out = kept
 		}
 		if err != nil {
 			s.Log.Warn("TMDB search", "err", err)
@@ -1439,4 +1477,39 @@ func (s *Server) searchTV(w http.ResponseWriter, r *http.Request) {
 func (s *Server) currentProfile() profiles.Public {
 	p := s.Profiles.Current()
 	return profiles.Public{ID: p.ID, Name: p.Name, Color: p.Color}
+}
+
+// normTitle compares titles loosely ("The Matrix" = "the matrix", "Amélie" = "Amelie" is not
+// attempted): lower case, letters and digits only.
+func normTitle(t string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(t) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// orderServices puts the services whose app is on Home first (keeping TMDB's order).
+func orderServices(list []tmdb.Provider, installed []string) []tmdb.Provider {
+	out := make([]tmdb.Provider, 0, len(list))
+	for _, p := range list {
+		if p.AppID != "" && slices.Contains(installed, p.AppID) {
+			out = append(out, p)
+		}
+	}
+	for _, p := range list {
+		if p.AppID == "" || !slices.Contains(installed, p.AppID) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }

@@ -203,7 +203,7 @@ export interface Tile {
 export interface SearchResult {
   kind: 'app' | 'jellyfin' | 'title';
   /** For films and shows (TMDB): the services that carry it; appId when Hearth has the app. */
-  services?: { appId?: string; name: string }[];
+  services?: { appId?: string; name: string; itemId?: string }[];
   id: string;
   title: string;
   subtitle: string;
