@@ -144,6 +144,17 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/profiles/remove", s.profileRemove)
 	api.HandleFunc("POST /api/profiles/switch", s.profileSwitch)
 	api.HandleFunc("POST /api/player/seek", s.playerSeek)
+	api.HandleFunc("POST /api/app/config", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Host string }
+		if !readJSON(w, r, &req) {
+			return
+		}
+		zoom := 1.0 // sites that aren't apps: as they are
+		if a, found := s.Catalog.ForHost(strings.TrimPrefix(strings.ToLower(req.Host), "www.")); found {
+			zoom = a.PageZoom()
+		}
+		writeJSON(w, map[string]float64{"zoom": zoom})
+	})
 	api.HandleFunc("POST /api/app/alive", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Host string }
 		if readJSON(w, r, &req) {

@@ -26,7 +26,10 @@ type App struct {
 	Kind     string `json:"kind"`     // native | web | leanback | custom | hearth (a Hearth app)
 	// SDK: what a Hearth app may use through window.hearth (see docs/apps.md):
 	// profile, continue, player, notify.
-	SDK         []string `json:"sdk,omitempty"`
+	SDK []string `json:"sdk,omitempty"`
+	// Zoom: page zoom on the TV (1.25 = 125 %). 0 = the default: 1.25 for websites made for
+	// a mouse, 1 for TV interfaces (leanback).
+	Zoom        float64  `json:"zoom,omitempty"`
 	URL         string   `json:"url,omitempty"`
 	UserAgent   string   `json:"userAgent,omitempty"`
 	Hosts       []string `json:"hosts,omitempty"`
@@ -197,4 +200,15 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// PageZoom is how much to zoom this app's pages on the TV.
+func (a App) PageZoom() float64 {
+	switch {
+	case a.Zoom >= 0.5 && a.Zoom <= 3:
+		return a.Zoom
+	case a.Kind == "leanback":
+		return 1
+	}
+	return 1.25
 }
