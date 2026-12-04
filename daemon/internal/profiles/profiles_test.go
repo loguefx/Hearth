@@ -51,3 +51,26 @@ func TestProfiles(t *testing.T) {
 		t.Fatal("removed the last profile")
 	}
 }
+
+func TestProfilesMerge(t *testing.T) {
+	a, b := Open(t.TempDir()), Open(t.TempDir())
+	sam, _ := a.Add("Sam", "")
+	if !b.Merge(a.Snapshot()) || len(b.List()) != 2 {
+		t.Fatalf("new person not shared: %+v", b.List())
+	}
+	_ = b.Update(sam.ID, "Samantha", "")
+	a.Merge(b.Snapshot())
+	if p, _ := a.Get(sam.ID); p.Name != "Samantha" {
+		t.Fatalf("rename not shared: %+v", p)
+	}
+	_ = a.Remove(sam.ID)
+	b.Merge(a.Snapshot())
+	if _, ok := b.Get(sam.ID); ok {
+		t.Fatal("removal not shared")
+	}
+	b.Merge(a.Snapshot())
+	a.Merge(b.Snapshot())
+	if _, ok := a.Get(sam.ID); ok {
+		t.Fatal("removed person came back")
+	}
+}

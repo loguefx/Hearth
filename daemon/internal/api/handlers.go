@@ -589,7 +589,7 @@ func (s *Server) playJellyfinAt(id string, startAt float64, hasStart bool) error
 	m := s.Jellyfin.Markers(mctx, it.ID, it.Duration())
 	nextEp, hasNext := s.Jellyfin.NextEpisode(mctx, it)
 	cancel()
-	extras := &player.Extras{Credits: m.Credits, Info: s.pauseInfo(it)}
+	extras := &player.Extras{Credits: m.Credits, Info: s.pauseInfo(it), Move: len(s.Peers.List()) > 0}
 	for _, k := range m.Skips {
 		extras.Skips = append(extras.Skips, player.Skip{Start: k.Start, End: k.End, Label: k.Label})
 	}
@@ -603,11 +603,26 @@ func (s *Server) playJellyfinAt(id string, startAt float64, hasStart bool) error
 		}
 	}
 	s.wakeTV()
+	s.peer.mu.Lock()
+	s.peer.jfPlaying = it.ID // so it can be moved to another TV
+	s.peer.mu.Unlock()
 	return s.Player.Play(player.Request{
 		URL: s.Jellyfin.StreamURL(it.ID), Title: title, Start: start, Extras: extras, OnNext: onNext,
+		OnMove: func(pos float64) {
+			// Remember it for a couple of minutes while the TV asks where to.
+			s.peer.mu.Lock()
+			s.peer.pending, s.peer.pendingAt = &movable{Kind: "jellyfin", ID: it.ID, Position: pos, Title: title, Profile: s.Profiles.Current().ID}, time.Now()
+			s.peer.mu.Unlock()
+			s.Bus.Publish("move-ask", title)
+		},
 		Artwork:    func() string { c := toCard(it); return cmp.Or(c.Wide, c.Backdrop, c.Poster) }(),
 		OnProgress: func(pos, dur float64, paused bool) { _ = s.Jellyfin.Report(ctx, "progress", it.ID, pos, paused) },
 		OnStop: func(pos, dur float64) {
+			s.peer.mu.Lock()
+			if s.peer.jfPlaying == it.ID {
+				s.peer.jfPlaying = ""
+			}
+			s.peer.mu.Unlock()
 			_ = s.Jellyfin.Report(ctx, "stop", it.ID, pos, false)
 			s.jfMu.Lock()
 			s.jfAt = time.Time{}
@@ -868,6 +883,11 @@ func (s *Server) Action(a string) {
 		// (Sway owns the Menu key, so this goes to mpv directly.)
 		if s.Player != nil && s.Player.Playing() && s.Player.Command("script-message", "hearth", "menu") == nil {
 			return
+		}
+		if m, ok := s.current(); ok && m.Kind == "app" {
+			s.peer.mu.Lock()
+			s.peer.pending, s.peer.pendingAt = m, time.Now()
+			s.peer.mu.Unlock()
 		}
 		_ = s.Launcher.Home()
 		s.Bus.Publish("quickpanel", nil)

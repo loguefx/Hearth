@@ -3,7 +3,7 @@
   // the pairing code, the quick panel and the "lost connection" banner.
   import { api } from '../lib/api';
   import { focusInitial, onBack } from '../lib/nav';
-  import { appById, attempt, goHome, saveSettings, toast, ui } from '../lib/store.svelte';
+  import { appById, attempt, goHome, moveMenu, saveSettings, toast, ui } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
   import Keyboard from './Keyboard.svelte';
 
@@ -125,6 +125,9 @@
         <button class="qbtn focusable" data-nav onclick={() => attempt(api.cecAction('standby'), 'TV did not respond')}><Icon name="moon" size="2rem" /><span>TV off</span></button>
         <button class="qbtn focusable" data-nav onclick={() => { ui.quick = false; attempt(api.standby('sleep')); }}><Icon name="power" size="2rem" /><span>Sleep</span></button>
         <button class="qbtn focusable" data-nav onclick={() => { ui.quick = false; goHome(); }}><Icon name="tv" size="2rem" /><span>Home</span></button>
+        {#if (ui.state?.running.length ?? 0) > 0}
+          <button class="qbtn focusable" data-nav onclick={() => { ui.quick = false; moveMenu(); }}><Icon name="cast" size="2rem" /><span>Move to TV</span></button>
+        {/if}
       </div>
       <button
         class="qrow focusable"

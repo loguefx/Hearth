@@ -56,6 +56,8 @@ export const ui = $state({
   played: 0,
   // The "Opening Netflix" splash shown while an app's window starts.
   opening: null as AppInfo | null,
+  /** Bumped when linked TVs change. */
+  peersRev: 0,
   /** The phone setting the TV up (first-boot setup from a phone). */
   setupPhone: '',
   /** Instant-on standby: the screen is off, everything paused. */
@@ -319,6 +321,12 @@ export function connectEvents() {
       case 'toast':
         toast(ev.data.title, ev.data.detail);
         break;
+      case 'peers':
+        ui.peersRev++;
+        break;
+      case 'move-ask':
+        moveMenu(ev.data);
+        break;
       case 'setup-phone':
         ui.setupPhone = ev.data;
         loadState();
@@ -392,4 +400,20 @@ export function tintFrom(c: string | [number, number, number] | null | undefined
   const sat = d ? d / (1 - Math.abs(mx + mn - 1)) : 0;
   const light = ui.state.settings.theme === 'light';
   html.style.setProperty('--accent', `hsl(${h} ${Math.round(Math.max(sat, 0.55) * 100)}% ${light ? 40 : 68}%)`);
+}
+
+/** "Move to another TV": pick one of the linked TVs that's on. */
+export async function moveMenu(title?: string) {
+  const r = await api.peers(false).catch(() => null);
+  const on = r?.linked.filter((p) => p.online) ?? [];
+  if (!on.length) return toast('No other TV is on', 'Turn on another Hearth TV in the house and try again.');
+  ui.menu = {
+    title: title ? `Move “${title}” to` : 'Move to',
+    items: on.map((p) => ({
+      label: p.name,
+      run: async () => {
+        await attempt(api.peersMove(p.id), `Couldn't move to ${p.name}`);
+      },
+    })),
+  };
 }

@@ -498,6 +498,15 @@ open_main = function()
         end },
     },
   }
+  if extras.move then -- other Hearth TVs are linked
+    table.insert(menu.items, { label = 'Move to another TV', run = function()
+      -- hearthd asks which TV, and it carries on there from this exact second.
+      local f = io.open(opts.extras .. '.move', 'w')
+      if f then f:write(tostring(mp.get_property_number('time-pos') or 0)); f:close() end
+      mp.commandv('quit', '43')
+      return true
+    end })
+  end
   if hide_timer then hide_timer:kill() end
   visible = true
   render()

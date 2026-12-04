@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"hearth/internal/cast"
+	"hearth/internal/peers"
 	"hearth/internal/profiles"
 	"hearth/internal/tmdb"
 	"io/fs"
@@ -60,6 +61,8 @@ type Server struct {
 	profileMu sync.Mutex
 	jfMu      sync.Mutex
 
+	Peers *peers.Store // the other Hearth TVs in the house
+	peer  peerState
 	sb    standby    // instant-on standby state
 	setup setupState // phone setup (and its hotspot)
 
@@ -102,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/pair/start", s.pairStart)
 	mux.HandleFunc("POST /api/pair/finish", s.pairFinish)
 	mux.HandleFunc("POST /api/pair/accept", s.pairAccept)
+	mux.HandleFunc("GET "+peers.HelloPath, s.peerHello)
 
 	// Authenticated API.
 	api := http.NewServeMux()
@@ -169,6 +173,16 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/system/power", s.power)
 	api.HandleFunc("GET /api/timezone", s.timezone)
 	api.HandleFunc("GET /api/system/slots", s.systemSlots)
+	api.HandleFunc("GET /api/peers", s.peerList)
+	api.HandleFunc("POST /api/peers/link/start", s.peerLinkStart)
+	api.HandleFunc("POST /api/peers/link/finish", s.peerLinkFinish)
+	api.HandleFunc("POST /api/peers/unlink", s.peerUnlink)
+	api.HandleFunc("POST /api/peers/move", s.peerMove)
+	api.HandleFunc("POST /api/peer/linkback", s.peerLinkBack)
+	api.HandleFunc("POST /api/peer/forget", s.peerForget)
+	api.HandleFunc("GET /api/peer/sync", s.peerSync)
+	api.HandleFunc("POST /api/peer/nudge", s.peerNudge)
+	api.HandleFunc("POST /api/peer/play", s.peerPlay)
 	api.HandleFunc("POST /api/setup/start", s.setupStart)
 	api.HandleFunc("POST /api/setup/stop", s.setupStop)
 	api.HandleFunc("GET /api/standby", s.standbyAPI)

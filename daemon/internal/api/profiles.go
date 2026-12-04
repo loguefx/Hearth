@@ -31,6 +31,7 @@ func (s *Server) profileAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Bus.Publish("profiles", nil)
+	s.Changed()
 	writeJSON(w, profiles.Public{ID: p.ID, Name: p.Name, Color: p.Color})
 }
 
@@ -48,6 +49,7 @@ func (s *Server) profileUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Bus.Publish("profiles", nil)
+	s.Changed()
 	ok(w)
 }
 
@@ -61,6 +63,7 @@ func (s *Server) profileRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Bus.Publish("profiles", nil)
+	s.Changed()
 	ok(w)
 }
 

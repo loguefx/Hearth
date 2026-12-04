@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"hearth/internal/cast"
+	"hearth/internal/peers"
 	"hearth/internal/profiles"
 	"hearth/internal/tmdb"
 	"io/fs"
@@ -161,7 +162,7 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 		Settings: settings, Catalog: cat, Bus: bus, Launcher: launch, Player: play, Watch: ws,
 		Jellyfin: jellyfin.New(settings, version), CEC: cec.New(log),
 		Pairs: pair.Open(filepath.Join(dataDir, "devices.json")), Keyboard: kbd, ExtKey: extKey, ShellKey: shellKey,
-		Profiles: profs, TMDB: tmdb.New(),
+		Profiles: profs, TMDB: tmdb.New(), Peers: peers.Open(dataDir),
 	}
 
 	// Leaving an app for Home pauses its video (Media Session pause key; music keeps going).
@@ -274,8 +275,10 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 			DIAL: func() bool { return settings.Get().Casting.YouTube },
 		}
 		go srv.Cast.Run(ctx)
+		go srv.RunPeers(ctx)
 	}
-	if !dev { // AirPlay speaker (shairport-sync, on the device image)
+	ws.OnChange = srv.Changed // tell the other TVs in the house
+	if !dev {                 // AirPlay speaker (shairport-sync, on the device image)
 		var lastSong string
 		ap := &cast.AirPlay{
 			Log: log.With("component", "airplay"), RunDir: runDir,

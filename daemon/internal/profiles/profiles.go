@@ -9,10 +9,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"hearth/internal/config"
 )
@@ -27,6 +29,16 @@ type Profile struct {
 	// main settings (where the rest of Hearth reads it); it's stored here while another
 	// profile is in use.
 	Jellyfin config.Jellyfin `json:"jellyfin"`
+	// Last change to the name or colour (the newest wins between TVs in the house).
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// Shared is a profile as the other TVs in the house see it (no sign-ins).
+type Shared struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Color     string    `json:"color"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 // Public is a profile without secrets.
@@ -38,8 +50,9 @@ type Public struct {
 }
 
 type file struct {
-	Current  string    `json:"current"`
-	Profiles []Profile `json:"profiles"`
+	Current  string               `json:"current"`
+	Profiles []Profile            `json:"profiles"`
+	Removed  map[string]time.Time `json:"removed,omitempty"` // removed profiles (synced)
 }
 
 type Store struct {
@@ -128,7 +141,7 @@ func (s *Store) Add(name, color string) (Profile, error) {
 	}
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
-	p := Profile{ID: hex.EncodeToString(b), Name: name, Color: color}
+	p := Profile{ID: hex.EncodeToString(b), Name: name, Color: color, UpdatedAt: time.Now()}
 	s.f.Profiles = append(s.f.Profiles, p)
 	s.save()
 	return p, nil
@@ -152,6 +165,7 @@ func (s *Store) Update(id, name, color string) error {
 	if color != "" {
 		s.f.Profiles[i].Color = color
 	}
+	s.f.Profiles[i].UpdatedAt = time.Now()
 	s.save()
 	return nil
 }
@@ -189,6 +203,10 @@ func (s *Store) Remove(id string) error {
 		return errors.New("Hearth needs at least one profile")
 	}
 	s.f.Profiles = append(s.f.Profiles[:i], s.f.Profiles[i+1:]...)
+	if s.f.Removed == nil {
+		s.f.Removed = map[string]time.Time{}
+	}
+	s.f.Removed[id] = time.Now()
 	s.save()
 	if id != Default {
 		_ = os.RemoveAll(s.UserDir(id))
@@ -213,4 +231,61 @@ func (s *Store) AppData(id string) string {
 		return filepath.Join(s.dir, "profiles")
 	}
 	return filepath.Join(s.UserDir(id), "apps")
+}
+
+// Snapshot is what to share with the other TVs in the house.
+func (s *Store) Snapshot() ([]Shared, map[string]time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Shared, 0, len(s.f.Profiles))
+	for _, p := range s.f.Profiles {
+		out = append(out, Shared{p.ID, p.Name, p.Color, p.UpdatedAt})
+	}
+	return out, maps.Clone(s.f.Removed)
+}
+
+// Merge takes another TV's profiles: new people appear, the newest name/colour wins, and a
+// removal wins over anything older (never the profile in use here, or the last one).
+func (s *Store) Merge(shared []Shared, removed map[string]time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
+	if s.f.Removed == nil {
+		s.f.Removed = map[string]time.Time{}
+	}
+	for id, t := range removed {
+		i := s.find(id)
+		if i >= 0 && id != s.f.Current && len(s.f.Profiles) > 1 && !s.f.Profiles[i].UpdatedAt.After(t) {
+			s.f.Profiles = append(s.f.Profiles[:i], s.f.Profiles[i+1:]...)
+			if id != Default {
+				_ = os.RemoveAll(s.UserDir(id))
+			}
+			changed = true
+		}
+		if old, ok := s.f.Removed[id]; !ok || t.After(old) {
+			s.f.Removed[id] = t
+			changed = true
+		}
+	}
+	for _, p := range shared {
+		if t, ok := s.f.Removed[p.ID]; ok && !p.UpdatedAt.After(t) {
+			continue
+		}
+		i := s.find(p.ID)
+		switch {
+		case i < 0:
+			if len(s.f.Profiles) < 8 {
+				s.f.Profiles = append(s.f.Profiles, Profile{ID: p.ID, Name: p.Name, Color: p.Color, UpdatedAt: p.UpdatedAt})
+				delete(s.f.Removed, p.ID)
+				changed = true
+			}
+		case p.UpdatedAt.After(s.f.Profiles[i].UpdatedAt):
+			s.f.Profiles[i].Name, s.f.Profiles[i].Color, s.f.Profiles[i].UpdatedAt = p.Name, p.Color, p.UpdatedAt
+			changed = true
+		}
+	}
+	if changed {
+		s.save()
+	}
+	return changed
 }

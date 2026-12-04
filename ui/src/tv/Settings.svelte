@@ -26,6 +26,7 @@
     { id: 'bluetooth', label: 'Bluetooth' },
     { id: 'network', label: 'Network' },
     { id: 'casting', label: 'Casting' },
+    { id: 'tvs', label: 'Other TVs' },
     { id: 'cec', label: 'HDMI-CEC' },
     { id: 'remotes', label: 'Remotes' },
     { id: 'media', label: 'Media' },
@@ -61,6 +62,33 @@
     addEventListener('keydown', onKey, true);
     return () => removeEventListener('keydown', onKey, true);
   });
+
+  // --- other Hearth TVs in the house ---
+  let tvs = $state<Awaited<ReturnType<typeof api.peers>> | null>(null);
+  let looking = $state(false);
+  $effect(() => {
+    void ui.peersRev;
+    if (current !== 'tvs') return;
+    looking = true;
+    api.peers().then((v) => (tvs = v)).catch(() => {}).finally(() => (looking = false));
+  });
+  async function linkTV(t: { name: string; url: string }) {
+    const start = await attempt(api.peersLinkStart(t.url), `Couldn't reach ${t.name}`);
+    if (!start) return;
+    editText(`Enter the code shown on ${t.name}`, '', async (code) => {
+      const r = await attempt(api.peersLinkFinish(t.url, start.pairId, code.trim()), 'Linking failed');
+      if (r) toast(`Linked with ${r.name}`, 'Profiles and Continue watching are shared now.', '✓');
+    }, false, 'Four digits, at the bottom of that TV.');
+  }
+  function tvMenu(t: { id: string; name: string }) {
+    ui.menu = {
+      title: t.name,
+      items: [
+        { label: 'Unlink', danger: true, run: async () => { if (await attempt(api.peersUnlink(t.id))) toast(`Unlinked ${t.name}`); } },
+        { label: 'Cancel', run: () => {} },
+      ],
+    };
+  }
 
   // --- profiles (Hearth's own users; not app accounts) ---
   let people = $state<Profile[]>([]);
@@ -402,6 +430,18 @@
         <SettingRow label="Jellyfin “Play on”" toggle={s.casting.jellyfin} onclick={() => set({ casting: { jellyfin: !s.casting.jellyfin } })} />
         <SettingRow label="Guests (unpaired devices)" value={guestLabels[s.casting.guests]} onclick={() => set({ casting: { guests: nextGuest[s.casting.guests] } })} />
         <p class="note dim">Phones on the same Wi-Fi see “{s.tvName}” in the YouTube app's cast button, in DLNA apps such as BubbleUPnP and Windows' “Cast to device”, in the Jellyfin app, and as an AirPlay speaker on Apple devices. You can also send links from the Hearth phone remote.</p>
+
+      {:else if current === 'tvs'}
+        {#each tvs?.linked ?? [] as t, i (t.id)}
+          <SettingRow navId={i === 0 ? 'first-tvs' : 'tv-' + t.id} label={t.name} value={t.online ? 'Linked' : 'Linked · off'} detail="Shares profiles and Continue watching with this TV." onclick={() => tvMenu(t)} />
+        {/each}
+        {#each tvs?.nearby ?? [] as t, i (t.id)}
+          <SettingRow navId={!tvs?.linked.length && i === 0 ? 'first-tvs' : 'near-' + t.id} label={t.name} value="Link" detail="Another Hearth TV on your network." onclick={() => linkTV(t)} />
+        {/each}
+        {#if tvs && !tvs.linked.length && !tvs.nearby.length}
+          <SettingRow navId="first-tvs" label={looking ? 'Looking…' : 'No other Hearth TVs found'} detail="Other Hearth TVs on the same network show up here. Linked TVs share profiles and Continue watching, and you can move what's playing between them (the player's menu, or the Menu button)." />
+        {/if}
+        <p class="note dim">Linking needs both TVs on the same network. Jellyfin sign-ins aren't shared: sign in on each TV.</p>
 
       {:else if current === 'cec'}
         <div class="rtest">

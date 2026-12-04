@@ -359,6 +359,12 @@ export const api = {
   searchTV: (q: string) => post('/api/search/tv', { q }),
   standby: (action: 'sleep' | 'wake' | 'active') => post('/api/standby', { action }),
   setupStart: () => post<Record<string, string>>('/api/setup/start'),
+  peers: (nearby = true) =>
+    get<{ linked: { id: string; name: string; online: boolean }[]; nearby: { id: string; name: string; url: string }[] }>('/api/peers' + (nearby ? '' : '?nearby=0')),
+  peersLinkStart: (url: string) => post<{ pairId: string }>('/api/peers/link/start', { url }),
+  peersLinkFinish: (url: string, pairId: string, code: string) => post<{ id: string; name: string }>('/api/peers/link/finish', { url, pairId, code }),
+  peersUnlink: (id: string) => post('/api/peers/unlink', { id }),
+  peersMove: (to: string) => post('/api/peers/move', { to }),
   setupStop: () => post('/api/setup/stop'),
   standbyState: () => get<{ standby: boolean; deepSleep: boolean }>('/api/standby'),
   slots: () => get<{ ab: boolean; current?: string; prepared?: string; updated?: string; 'rolled-back'?: string }>('/api/system/slots'),

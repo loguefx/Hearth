@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -33,6 +34,8 @@ type Request struct {
 	Extras *Extras
 	// OnNext plays the next episode when the up-next countdown finishes (or OK is pressed).
 	OnNext func()
+	// OnMove: "Move to another TV" was chosen in the menu at this position (seconds).
+	OnMove func(pos float64)
 }
 
 // Extras tell the overlay where intros and credits are and what comes next.
@@ -41,6 +44,7 @@ type Extras struct {
 	Credits float64 `json:"credits"` // where "Up next" appears; 0 = 25 s before the end
 	Next    *Next   `json:"next,omitempty"`
 	Info    *Info   `json:"info,omitempty"` // the pause screen
+	Move    bool    `json:"move"`           // "Move to another TV" in the menu
 }
 
 // Info is what the pause screen shows about the film or episode.
@@ -74,8 +78,11 @@ type Next struct {
 	Subtitle string `json:"subtitle"` // "S1 E2"
 }
 
-// exitNext is the exit code the overlay uses for "play the next episode now".
-const exitNext = 42
+// Exit codes the overlay uses: play the next episode now; move to another TV.
+const (
+	exitNext = 42
+	exitMove = 43
+)
 
 type Player struct {
 	log        *slog.Logger
@@ -217,6 +224,13 @@ func (p *Player) Play(req Request) error {
 		os.Remove(info)
 		var ee *exec.ExitError
 		next := errors.As(err, &ee) && ee.ExitCode() == exitNext && req.OnNext != nil
+		if errors.As(err, &ee) && ee.ExitCode() == exitMove && req.OnMove != nil {
+			if b, err := os.ReadFile(info + ".move"); err == nil {
+				pos, _ = strconv.ParseFloat(strings.TrimSpace(string(b)), 64)
+			}
+			os.Remove(info + ".move")
+			defer req.OnMove(pos)
+		}
 		p.mu.Lock()
 		if p.gen == gen {
 			p.cmd = nil

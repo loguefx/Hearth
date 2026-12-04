@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/xml"
 	"fmt"
+	"hearth/internal/peers"
 	"html"
 	"io"
 	"log/slog"
@@ -73,6 +74,8 @@ func (r *Receiver) Run(ctx context.Context) {
 	s.device(r.dialUUID(), "/dial/desc.xml", r.DIAL,
 		"urn:dial-multiscreen-org:device:dial:1",
 		"urn:dial-multiscreen-org:service:dial:1")
+	// Other Hearth TVs in the house find this one (to link up, share profiles, move playback).
+	s.device(r.UUID[:len(r.UUID)-4]+"4ea7", peers.HelloPath, func() bool { return true }, peers.SearchTarget)
 	s.Run(ctx)
 }
 

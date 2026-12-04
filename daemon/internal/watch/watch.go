@@ -6,6 +6,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -41,10 +42,30 @@ type Store struct {
 	mu      sync.Mutex
 	path    string
 	entries map[string]Entry
+	// removed: when entries were finished or removed, so other TVs in the house that still
+	// have them drop them too (kept 30 days, next to the history file).
+	removed map[string]time.Time
+	// OnChange is called after every change (other TVs are told to sync).
+	OnChange func()
+}
+
+func removedPath(path string) string { return strings.TrimSuffix(path, ".json") + "-removed.json" }
+
+func loadRemoved(path string) map[string]time.Time {
+	m := map[string]time.Time{}
+	if b, err := os.ReadFile(removedPath(path)); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	for id, t := range m {
+		if time.Since(t) > 30*24*time.Hour {
+			delete(m, id)
+		}
+	}
+	return m
 }
 
 func Open(path string) (*Store, error) {
-	s := &Store{path: path, entries: map[string]Entry{}}
+	s := &Store{path: path, entries: map[string]Entry{}, removed: loadRemoved(path)}
 	if b, err := os.ReadFile(path); err == nil {
 		var list []Entry
 		if err := json.Unmarshal(b, &list); err == nil {
@@ -69,7 +90,7 @@ func (s *Store) Switch(path string) {
 		}
 	}
 	s.mu.Lock()
-	s.path, s.entries = path, next
+	s.path, s.entries, s.removed = path, next, loadRemoved(path)
 	s.mu.Unlock()
 }
 
@@ -96,8 +117,10 @@ func (s *Store) Upsert(e Entry) {
 	}
 	if e.Finished() {
 		delete(s.entries, e.ID)
+		s.removed[e.ID] = e.UpdatedAt
 	} else {
 		s.entries[e.ID] = e
+		delete(s.removed, e.ID)
 	}
 	s.mu.Unlock()
 	s.save()
@@ -113,6 +136,7 @@ func (s *Store) Get(id string) (Entry, bool) {
 func (s *Store) Remove(id string) {
 	s.mu.Lock()
 	delete(s.entries, id)
+	s.removed[id] = time.Now()
 	s.mu.Unlock()
 	s.save()
 }
@@ -123,6 +147,7 @@ func (s *Store) Clear(appID string) {
 	for id, e := range s.entries {
 		if appID == "" || e.AppID == appID {
 			delete(s.entries, id)
+			s.removed[id] = time.Now()
 		}
 	}
 	s.mu.Unlock()
@@ -142,4 +167,58 @@ func (s *Store) List() []Entry {
 
 func (s *Store) save() {
 	_ = config.WriteJSON(s.path, s.List())
+	s.mu.Lock()
+	removed := maps.Clone(s.removed)
+	on := s.OnChange
+	s.mu.Unlock()
+	_ = config.WriteJSON(removedPath(s.path), removed)
+	if on != nil {
+		on()
+	}
+}
+
+// Snapshot is everything to share with the other TVs in the house.
+func (s *Store) Snapshot() ([]Entry, map[string]time.Time) {
+	s.mu.Lock()
+	removed := maps.Clone(s.removed)
+	s.mu.Unlock()
+	return s.List(), removed
+}
+
+// Merge takes another TV's history: the newest change to each entry wins, and a removal
+// wins over anything older. Reports whether anything changed.
+func (s *Store) Merge(entries []Entry, removed map[string]time.Time) bool {
+	changed := false
+	s.mu.Lock()
+	for id, t := range removed {
+		if e, ok := s.entries[id]; ok && !e.UpdatedAt.After(t) {
+			delete(s.entries, id)
+			changed = true
+		}
+		if old, ok := s.removed[id]; !ok || t.After(old) {
+			s.removed[id] = t
+			changed = true
+		}
+	}
+	for _, e := range entries {
+		if t, ok := s.removed[e.ID]; ok && !e.UpdatedAt.After(t) {
+			continue
+		}
+		if cur, ok := s.entries[e.ID]; ok && !e.UpdatedAt.After(cur.UpdatedAt) {
+			continue
+		}
+		s.entries[e.ID] = e
+		delete(s.removed, e.ID)
+		changed = true
+	}
+	s.mu.Unlock()
+	if changed {
+		// Save without telling the other TVs again (they're where this came from).
+		_ = config.WriteJSON(s.path, s.List())
+		s.mu.Lock()
+		removed := maps.Clone(s.removed)
+		s.mu.Unlock()
+		_ = config.WriteJSON(removedPath(s.path), removed)
+	}
+	return changed
 }

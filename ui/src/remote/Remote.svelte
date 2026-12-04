@@ -137,6 +137,17 @@
     const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
     return (h ? `${h}:${String(m).padStart(2, '0')}` : `${m}`) + `:${String(s).padStart(2, '0')}`;
   }
+  // Other Hearth TVs in the house that are on: "Move to Bedroom".
+  let tvs = $state<{ id: string; name: string }[]>([]);
+  $effect(() => {
+    if (!np) return;
+    api.peers(false).then((r) => (tvs = r.linked.filter((t) => t.online))).catch(() => {});
+  });
+  async function moveTo(t: { id: string; name: string }) {
+    buzz();
+    await api.peersMove(t.id).then(() => note('Moved to ' + t.name)).catch((e) => note(e.message));
+  }
+
   async function seekTo(pos: number) {
     buzz();
     seeking = null;
@@ -294,6 +305,11 @@
                   <span class="np-track"><span style="width: {(np.position / np.duration) * 100}%"></span></span>
                 {/if}
                 <span class="np-times dim"><span>{clock(seeking ?? np.position)}</span><span>{clock(np.duration)}</span></span>
+              </div>
+            {/if}
+            {#if tvs.length}
+              <div class="np-move">
+                {#each tvs as t (t.id)}<button class="chip" onclick={() => moveTo(t)}>Move to {t.name}</button>{/each}
               </div>
             {/if}
           </section>
@@ -531,6 +547,19 @@
     font-weight: 700;
   }
   .np-sub {
+    font-size: 0.9rem;
+  }
+  .np-move {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .chip {
+    padding: 0.55rem 0.9rem;
+    border-radius: 999px;
+    background: var(--surface-raised);
+    font-weight: 600;
     font-size: 0.9rem;
   }
   .np-bar {
