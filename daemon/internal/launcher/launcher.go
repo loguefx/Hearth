@@ -129,6 +129,10 @@ func (l *Launcher) Open(app catalog.App, url string) error {
 	switch {
 	case len(app.Command) > 0:
 		cmd = exec.Command(app.Command[0], app.Command[1:]...)
+		if l.Mode == "sway" && os.Getenv("DISPLAY") == "" {
+			// X11-only apps (Plex HTPC) draw through sway's XWayland.
+			cmd.Env = append(os.Environ(), "DISPLAY=:0")
+		}
 	case url != "":
 		if l.browser == "" {
 			return fmt.Errorf("Chromium is missing, so %s can't open", app.Name)

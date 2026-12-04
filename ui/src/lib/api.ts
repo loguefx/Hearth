@@ -102,6 +102,10 @@ export interface AppInfo {
   source: string;
   installed: boolean;
   available: boolean;
+  /** A Flathub app downloading (it joins Home when done). */
+  downloading?: boolean;
+  /** Installed from Flathub on demand. */
+  flatpak?: string;
   note?: string;
 }
 
@@ -325,7 +329,7 @@ export const api = {
   settings: (patch: Partial<Settings> | Record<string, unknown>) => post<Settings>('/api/settings', patch),
   catalog: () => get<{ apps: AppInfo[]; installed: AppInfo[]; sourceErrors: Record<string, string> }>('/api/catalog'),
   refreshCatalog: () => post<{ apps: AppInfo[]; installed: AppInfo[]; sourceErrors: Record<string, string> }>('/api/catalog/refresh'),
-  install: (id: string) => post('/api/apps/install', { id }),
+  install: (id: string) => post<{ ok?: boolean; state?: 'downloading' }>('/api/apps/install', { id }),
   uninstall: (id: string) => post('/api/apps/uninstall', { id }),
   signOut: (id: string) => post('/api/apps/signout', { id }),
   sound: () => get<SoundStatus>('/api/sound'),

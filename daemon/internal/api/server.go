@@ -61,12 +61,14 @@ type Server struct {
 	profileMu sync.Mutex
 	jfMu      sync.Mutex
 
-	Peers *peers.Store // the other Hearth TVs in the house
-	peer  peerState
-	tg    together     // watch together (Jellyfin SyncPlay)
-	sp    spotifyState // Spotify Connect: what plays
-	sb    standby      // instant-on standby state
-	setup setupState   // phone setup (and its hotspot)
+	Peers       *peers.Store // the other Hearth TVs in the house
+	peer        peerState
+	tg          together     // watch together (Jellyfin SyncPlay)
+	sp          spotifyState // Spotify Connect: what plays
+	dlMu        sync.Mutex
+	downloading map[string]bool // Flathub apps being installed
+	sb          standby         // instant-on standby state
+	setup       setupState      // phone setup (and its hotspot)
 
 	castMu      sync.Mutex
 	castDecided map[string]bool      // guest address → allowed (answered on the TV)

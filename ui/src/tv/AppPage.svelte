@@ -19,6 +19,16 @@
   async function get() {
     if (!app || busy) return;
     busy = true;
+    if (app.flatpak) {
+      // A real download (minutes): Hearth tells us when it's ready; meanwhile the page says so.
+      const r = await attempt(api.install(app.id), `Couldn't install ${app.name}`);
+      await loadCatalog();
+      busy = false;
+      if (r?.state === 'downloading') toast(`Downloading ${app.name}`, `${app.size ?? ''} · it appears on Home when it's ready.`);
+      else if (r) toast(`${app.name} added to Home`);
+      setTimeout(() => focusInitial(r?.state === 'downloading' ? 'app-back' : 'app-open'), 0);
+      return;
+    }
     // Web apps install instantly; the bar is just honest feedback that something happened.
     for (progress = 0; progress < 100; progress += 20) await new Promise((r) => setTimeout(r, 60));
     await attempt(api.install(app.id), `Couldn't add ${app.name}`);
@@ -49,8 +59,10 @@
         <p class="kind dim">{app.category === 'live' ? 'Live TV' : app.category[0].toUpperCase() + app.category.slice(1)} · {kindLabel[app.kind] ?? app.kind}{app.source !== 'official' ? ' · ' + app.source : ''}</p>
         <p class="desc">{app.description}</p>
         <div class="actions" data-nav-row>
-          {#if busy}
+          {#if busy && !app.flatpak}
             <div class="progress"><span style="width: {progress}%"></span></div>
+          {:else if app.downloading}
+            <div class="downloading" role="status"><span class="spin"></span> Downloading… it appears on Home when it's ready.</div>
           {:else if app.installed || app.builtin}
             <button class="pill primary focusable" data-nav data-nav-default data-nav-id="app-open" onclick={() => openApp(app)}>
               <Icon name="play" size="1.25rem" /> Open
@@ -64,7 +76,7 @@
               <button class="pill focusable" data-nav data-nav-id="app-get" onclick={get}>Add to Home</button>
             {/if}
           {:else if !app.available}
-            <button class="pill focusable" data-nav data-nav-default data-nav-id="app-get" onclick={() => toast(`${app.name} isn't available yet`, app.note)}>Coming soon</button>
+            <button class="pill focusable" data-nav data-nav-default data-nav-id="app-get" onclick={() => toast(`${app.name} isn't available here`, app.note)}>{app.note === 'Not available on this device' ? 'Not on this device' : 'Coming soon'}</button>
           {:else}
             <button class="pill primary focusable" data-nav data-nav-default data-nav-id="app-get" onclick={get}>Get</button>
           {/if}
@@ -97,6 +109,26 @@
 {/if}
 
 <style>
+  .downloading {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 1.25rem;
+    opacity: 0.85;
+  }
+  .spin {
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 50%;
+    border: 0.2rem solid rgb(255 255 255 / 0.25);
+    border-top-color: #fff;
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
   .page {
     position: absolute;
     inset: 0;

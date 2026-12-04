@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -29,7 +30,11 @@ type App struct {
 	SDK []string `json:"sdk,omitempty"`
 	// Zoom: page zoom on the TV (1.25 = 125 %). 0 = the default: 1.25 for websites made for
 	// a mouse, 1 for TV interfaces (leanback).
-	Zoom        float64  `json:"zoom,omitempty"`
+	Zoom float64 `json:"zoom,omitempty"`
+	// Flatpak: a native TV app installed from Flathub on demand (official catalog only).
+	Flatpak string `json:"flatpak,omitempty"`
+	// Arch: the CPUs it runs on ("amd64", "arm64"); empty = all.
+	Arch        []string `json:"arch,omitempty"`
 	URL         string   `json:"url,omitempty"`
 	UserAgent   string   `json:"userAgent,omitempty"`
 	Hosts       []string `json:"hosts,omitempty"`
@@ -61,6 +66,9 @@ func New() (*Catalog, error) {
 	}
 	for i := range apps {
 		apps[i].Source = "official"
+		if apps[i].Flatpak != "" {
+			apps[i].Command = []string{"flatpak", "run", apps[i].Flatpak}
+		}
 	}
 	return &Catalog{
 		official: apps,
@@ -123,7 +131,7 @@ func (c *Catalog) fetch(ctx context.Context, src string) ([]App, error) {
 		if a.Kind != "web" && a.Kind != "leanback" && a.Kind != "custom" && a.Kind != "hearth" {
 			continue
 		}
-		a.Command, a.Builtin, a.Source = nil, false, src
+		a.Command, a.Builtin, a.Source, a.Flatpak = nil, false, src, "" // no installs from community catalogs
 		if a.Kind == "custom" || a.Kind == "hearth" {
 			a.Kind = "web"
 		}
@@ -212,3 +220,6 @@ func (a App) PageZoom() float64 {
 	}
 	return 1.25
 }
+
+// RunsHere: the app is built for this CPU.
+func (a App) RunsHere() bool { return len(a.Arch) == 0 || slices.Contains(a.Arch, runtime.GOARCH) }

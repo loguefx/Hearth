@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hearth/internal/flatpak"
 	"hearth/internal/profiles"
 	"hearth/internal/tmdb"
 	"net/http"
@@ -149,19 +150,64 @@ func (s *Server) ApplyCEC() {
 
 type appView struct {
 	catalog.App
-	Installed bool   `json:"installed"`
-	Available bool   `json:"available"`
-	Note      string `json:"note,omitempty"`
+	Installed   bool   `json:"installed"`
+	Available   bool   `json:"available"`
+	Downloading bool   `json:"downloading,omitempty"` // a Flathub app being installed
+	Note        string `json:"note,omitempty"`
 }
 
 func (s *Server) view(a catalog.App, st config.Settings) appView {
 	v := appView{App: a, Installed: slices.Contains(st.Installed, a.ID), Available: true}
-	if len(a.Command) > 0 {
+	s.dlMu.Lock()
+	v.Downloading = s.downloading[a.ID]
+	s.dlMu.Unlock()
+	switch {
+	case !a.RunsHere():
+		v.Available, v.Note = false, "Not available on this device"
+	case a.Flatpak != "" && !flatpak.Available():
+		v.Available, v.Note = false, "Needs the Hearth image (it installs from Flathub)"
+	case len(a.Command) > 0 && a.Flatpak == "":
 		if _, err := exec.LookPath(a.Command[0]); err != nil {
 			v.Available, v.Note = false, a.Command[0]+" is not included in this build yet"
 		}
 	}
 	return v
+}
+
+// installFlatpak downloads a Flathub app in the background; it joins Home when it's done.
+func (s *Server) installFlatpak(a catalog.App) {
+	s.dlMu.Lock()
+	if s.downloading == nil {
+		s.downloading = map[string]bool{}
+	}
+	if s.downloading[a.ID] {
+		s.dlMu.Unlock()
+		return
+	}
+	s.downloading[a.ID] = true
+	s.dlMu.Unlock()
+	s.Bus.Publish("apps", nil)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
+		defer cancel()
+		err := flatpak.Install(ctx, a.Flatpak)
+		s.dlMu.Lock()
+		delete(s.downloading, a.ID)
+		s.dlMu.Unlock()
+		if err != nil {
+			s.Log.Warn("app download failed", "app", a.ID, "err", err)
+			s.notice("Couldn't install "+a.Name, err.Error())
+		} else {
+			_, _ = s.Settings.Update(func(st *config.Settings) error {
+				if !slices.Contains(st.Installed, a.ID) {
+					st.Installed = append(st.Installed, a.ID)
+				}
+				return nil
+			})
+			s.notice(a.Name+" is ready", "It's on Home.")
+		}
+		s.Bus.Publish("apps", nil)
+	}()
 }
 
 func (s *Server) catalogList(w http.ResponseWriter, r *http.Request) {
@@ -195,9 +241,21 @@ func (s *Server) appInstall(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if _, ok := s.Catalog.Get(req.ID); !ok {
+	app, found := s.Catalog.Get(req.ID)
+	if !found {
 		jsonErr(w, http.StatusNotFound, "unknown app")
 		return
+	}
+	if app.Flatpak != "" && !s.Dev {
+		if v := s.view(app, s.Settings.Get()); !v.Available {
+			jsonErr(w, http.StatusConflict, v.Note)
+			return
+		}
+		if !flatpak.Installed(r.Context(), app.Flatpak) { // download it first
+			s.installFlatpak(app)
+			writeJSON(w, map[string]string{"state": "downloading"})
+			return
+		}
 	}
 	_, _ = s.Settings.Update(func(st *config.Settings) error {
 		if !slices.Contains(st.Installed, req.ID) {
@@ -220,6 +278,13 @@ func (s *Server) appUninstall(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	s.Launcher.Close(req.ID)
+	if a, found := s.Catalog.Get(req.ID); found && a.Flatpak != "" && !s.Dev {
+		go func() { // free the space it took
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			defer cancel()
+			_ = flatpak.Uninstall(ctx, a.Flatpak)
+		}()
+	}
 	s.Bus.Publish("apps", nil)
 	ok(w)
 }
