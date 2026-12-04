@@ -7,7 +7,7 @@ The screen you see on boot and whenever you press **Home**.
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────┐
 │                                                                                    │
-│   Good evening                                                   ⌕   ⚙    8:42    │
+│   Good evening                              ( ⌕ Search ) ( ⚙ Settings )   8:42    │
 │                                                                                    │
 │   ┌────────────────────────────────────────────────────────────────────────────┐   │
 │   │                                                                            │   │
@@ -19,6 +19,11 @@ The screen you see on boot and whenever you press **Home**.
 │   │   ▶ Resume in Jellyfin                                                     │   │
 │   └────────────────────────────────────────────────────────────────────────────┘   │
 │                                                                                    │
+│   Apps                                                                             │
+│   ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐     │
+│   │JELLYFIN│ │YOUTUBE │ │NETFLIX │ │  HULU  │ │YT  TV  │ │DISNEY+ │ │   +    │     │
+│   └────────┘ └────────┘ └────────┘ └────────┘ └────────┘ └────────┘ └────────┘     │
+│                                                                                    │
 │   Continue watching                                                                │
 │   ╔═══════════════╗ ┌───────────────┐ ┌───────────────┐ ┌───────────────┐          │
 │   ║  The Expanse  ║ │Stranger Things│ │  Bluey        │ │  Abbott Elem. │  ›       │
@@ -26,36 +31,37 @@ The screen you see on boot and whenever you press **Home**.
 │   ║ ▣ Jellyfin    ║ │ ▣ Netflix     │ │ ▣ Disney+     │ │ ▣ Hulu        │          │
 │   ╚═══════════════╝ └───────────────┘ └───────────────┘ └───────────────┘          │
 │                                                                                    │
-│   Apps                                                                             │
-│   ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐     │
-│   │JELLYFIN│ │YOUTUBE │ │NETFLIX │ │  HULU  │ │YT  TV  │ │DISNEY+ │ │   +    │     │
-│   └────────┘ └────────┘ └────────┘ └────────┘ └────────┘ └────────┘ └────────┘     │
-│                                                                                    │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## Behavior
 
-- **Hero area:** shows the item focused in the rows below. Its backdrop cross-fades
-  (200 ms) as focus moves. When nothing has a backdrop (for example on the Apps row), the
-  hero area collapses and the rows slide up. There is no empty billboard.
+- **Hero area:** shows the most recent Continue watching item, then whichever tile is focused
+  in that row. Its backdrop cross-fades (200 ms) as focus moves. With nothing to continue
+  it collapses, so a new TV opens straight onto the apps.
 - **Rows, top to bottom:**
-  1. **Continue watching.** Every show you started, from any service, in one row. Each
+  1. **Apps.** The user's installed apps in the user's order; focus starts here. The last
+     tile, `+`, opens the Store.
+  2. **Continue watching.** Every show you started, from any service, in one row. Each
      tile carries the service's badge (`▣ Netflix`), and pressing OK opens **that service,
      straight to that episode**. See [Continue watching](#continue-watching) below.
-  2. **Apps.** The user's installed apps in the user's order. The last tile, `+`, opens the Store.
   3. *(optional, off by default)* **From your library.** Jellyfin's recently added items.
-- **Top bar:** search (`⌕`), settings (`⚙`) and a clock. It's reachable by pressing Up from
-  the top row. The greeting fades after 5 s.
+- **Top bar:** labelled **Search** and **Settings** buttons and a clock. It's reachable by
+  pressing Up from the Apps row. The greeting fades after 5 s.
+- **Opening an app** shows its colour and name full screen (like a Chromecast launch
+  screen) until the app has drawn its window, instead of a blank screen while it starts.
 - **Long-press OK on an app tile** opens a small menu:
   ```
   ┌──────────────────┐
   │  Move            │
-  │  Hide from Home  │
-  │  App settings    │
+  │  App info        │
+  │  Sign out        │
   │  Uninstall       │
   └──────────────────┘
   ```
+  **Sign out** forgets that service's sign-in on this TV (its cookies and saved data, like
+  "Clear data" on a Fire TV); next time it opens at the sign-in page. For Jellyfin it signs
+  out of your server. It's also on the app's info page and in Jellyfin's ⚙ menu.
 
 ## Continue watching
 

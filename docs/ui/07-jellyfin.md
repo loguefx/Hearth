@@ -14,7 +14,9 @@ Errors are plain: "Can't reach … Check the address, and that Jellyfin is runni
 out asks first.
 
 ## Jellyfin screen
-- Top: Jellyfin mark and the server address. Hero: the focused item's title and details
+- Top: Jellyfin mark and a menu bar: **Home** · one tab per library (Movies, Shows, …) ·
+  **Search** · **⚙** (Refresh, Switch server or user, Sign out). The signed-in user and
+  server sit on the right. Hero: the focused item's title and details
   over its backdrop.
 - Rows: **Continue watching** (wide, progress bar) · **Next up** (wide) · one row per
   library with its newest posters, ending in an **All movies / All shows** tile (A–Z grid,

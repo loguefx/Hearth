@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api';
-  import { attempt, appById, goBack, loadCatalog, openApp, toast } from '../lib/store.svelte';
+  import { attempt, appById, canSignOut, goBack, loadCatalog, openApp, signOutApp, toast } from '../lib/store.svelte';
   import { focusInitial } from '../lib/nav';
   import Icon from './Icon.svelte';
 
@@ -55,6 +55,9 @@
             <button class="pill primary focusable" data-nav data-nav-default data-nav-id="app-open" onclick={() => openApp(app)}>
               <Icon name="play" size="1.25rem" /> Open
             </button>
+            {#if canSignOut(app)}
+              <button class="pill focusable" data-nav data-nav-id="app-signout" onclick={() => signOutApp(app)}>Sign out</button>
+            {/if}
             {#if app.installed}
               <button class="pill focusable" data-nav data-nav-id="app-remove" onclick={remove}>Remove from Home</button>
             {:else}

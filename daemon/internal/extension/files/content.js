@@ -10,10 +10,17 @@
   // Remote navigation on sites made for a mouse: Chromium's spatial navigation moves focus
   // with the arrows; make sure the focused thing is clearly visible from the couch (many
   // sites remove the focus outline). YouTube's TV interface draws its own.
-  if (host !== 'youtube.com') {
+  // Scrollbars are mouse furniture: hide them everywhere for a cleaner TV picture.
+  {
     const css = document.createElement('style');
-    css.textContent = `:focus-visible, :focus { outline: 0.2rem solid #7aa2ff !important; outline-offset: 0.15rem !important; }
-      video:focus, video:focus-visible, [role="dialog"]:focus { outline: none !important; }`;
+    css.textContent = `html, body { scrollbar-width: none !important; }
+      ::-webkit-scrollbar { display: none !important; }`;
+    if (host !== 'youtube.com') {
+      css.textContent += `
+      :focus-visible, :focus { outline: 0.2rem solid #f2f3f5 !important; outline-offset: 0.2rem !important; }
+      video:focus, video:focus-visible, [role="dialog"]:focus, html:focus, body:focus, main:focus,
+      [tabindex="-1"]:focus { outline: none !important; }`;
+    }
     (document.head || document.documentElement).appendChild(css);
   }
   const send = (msg) => { try { chrome.runtime.sendMessage(msg); } catch (_) {} };

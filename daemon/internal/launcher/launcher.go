@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -31,10 +32,13 @@ type Launcher struct {
 	extDir            string
 	MaxRunning        func() int
 	extraFlags        []string
+	// Shown is called once a newly opened app's window is up and in front (sway mode).
+	Shown func(id string)
 
 	mu      sync.Mutex
 	running map[string]*proc // app id -> process
 	lru     []string         // most recent last
+	seq     int              // bumped by every Open and Home: who asked to be in front last
 }
 
 type proc struct {
@@ -86,6 +90,10 @@ func (l *Launcher) Open(app catalog.App, url string) error {
 	p, running := l.running[app.ID]
 	l.mu.Unlock()
 
+	l.mu.Lock()
+	l.seq++
+	seq := l.seq
+	l.mu.Unlock()
 	if running && l.Mode == "sway" && (url == p.url || url == app.URL) {
 		l.touch(app.ID)
 		return l.swaymsg("workspace app-" + app.ID)
@@ -107,9 +115,6 @@ func (l *Launcher) Open(app catalog.App, url string) error {
 		return fmt.Errorf("%s has nothing to launch", app.Name)
 	}
 	l.evict()
-	if l.Mode == "sway" {
-		_ = l.swaymsg("workspace app-" + app.ID)
-	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -120,6 +125,11 @@ func (l *Launcher) Open(app catalog.App, url string) error {
 	l.running[app.ID] = &proc{cmd: cmd, url: url}
 	l.mu.Unlock()
 	l.touch(app.ID)
+	if l.Mode == "sway" {
+		// Hearth's "Opening…" splash stays up until the app has drawn its window, instead
+		// of an empty screen while the browser starts.
+		go l.place(app.ID, cmd, seq)
+	}
 	go func(id string, c *exec.Cmd) {
 		_ = c.Wait()
 		l.mu.Lock()
@@ -229,6 +239,9 @@ func (l *Launcher) Home() error {
 	if l.Mode != "sway" {
 		return nil
 	}
+	l.mu.Lock()
+	l.seq++
+	l.mu.Unlock()
 	return l.swaymsg("workspace shell")
 }
 
@@ -255,6 +268,25 @@ func (l *Launcher) Close(id string) {
 			_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
 		}
 	}
+}
+
+// SignOut closes an app and deletes its browser profile: cookies, saved sign-ins, settings.
+// The next open starts like the first time, at the service's sign-in page.
+func (l *Launcher) SignOut(id string) error {
+	if id == "" || id == "_shell" || strings.ContainsAny(id, "/\\.") {
+		return fmt.Errorf("invalid app")
+	}
+	l.Close(id)
+	dir := filepath.Join(l.profiles, id)
+	// Chromium can take a moment to let go of its files after it exits.
+	var err error
+	for i := 0; i < 10; i++ {
+		if err = os.RemoveAll(dir); err == nil {
+			return nil
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	return err
 }
 
 func (l *Launcher) Running() []string {
@@ -307,6 +339,105 @@ func (l *Launcher) evict() {
 		l.log.Info("closing least recently used app", "app", oldest)
 		l.Close(oldest)
 	}
+}
+
+// place waits for the app's first window, moves it to the app's own workspace and, unless
+// something else was opened (or Home pressed) meanwhile, brings it to the front.
+func (l *Launcher) place(id string, cmd *exec.Cmd, seq int) {
+	pgid := cmd.Process.Pid // Setpgid: every process the app starts is in this group
+	ws := "workspace app-" + id
+	deadline := time.Now().Add(25 * time.Second)
+	for time.Now().Before(deadline) {
+		l.mu.Lock()
+		p := l.running[id]
+		l.mu.Unlock()
+		if p == nil || p.cmd != cmd {
+			return // closed before it showed up
+		}
+		if pid := windowInGroup(pgid); pid > 0 {
+			move := fmt.Sprintf("[pid=%d] move container to workspace app-%s", pid, id)
+			l.mu.Lock()
+			front := l.seq == seq
+			l.mu.Unlock()
+			if front {
+				move += "; " + ws
+			}
+			if err := l.swaymsg(move); err != nil {
+				l.log.Warn("placing window", "app", id, "err", err)
+			}
+			if front && l.Shown != nil {
+				l.Shown(id)
+			}
+			return
+		}
+		time.Sleep(120 * time.Millisecond)
+	}
+	l.mu.Lock()
+	front := l.seq == seq
+	l.mu.Unlock()
+	if front {
+		_ = l.swaymsg(ws)
+		if l.Shown != nil {
+			l.Shown(id)
+		}
+	}
+}
+
+// windowInGroup returns the pid of a sway window whose process is in process group pgid.
+func windowInGroup(pgid int) int {
+	out, err := swayCmd("-t", "get_tree", "-r").Output()
+	if err != nil {
+		return 0
+	}
+	var root swayNode
+	if json.Unmarshal(out, &root) != nil {
+		return 0
+	}
+	var found int
+	var walk func(n *swayNode)
+	walk = func(n *swayNode) {
+		if found != 0 {
+			return
+		}
+		if n.PID > 0 && (n.PID == pgid || processGroup(n.PID) == pgid) {
+			found = n.PID
+			return
+		}
+		for i := range n.Nodes {
+			walk(&n.Nodes[i])
+		}
+		for i := range n.Floating {
+			walk(&n.Floating[i])
+		}
+	}
+	walk(&root)
+	return found
+}
+
+type swayNode struct {
+	PID      int        `json:"pid"`
+	Nodes    []swayNode `json:"nodes"`
+	Floating []swayNode `json:"floating_nodes"`
+}
+
+// processGroup reads a process's group id from /proc/<pid>/stat.
+func processGroup(pid int) int {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return 0
+	}
+	// "pid (comm) state ppid pgrp …"; comm may contain spaces, so start after the last ')'.
+	s := string(b)
+	i := strings.LastIndexByte(s, ')')
+	if i < 0 {
+		return 0
+	}
+	f := strings.Fields(s[i+1:])
+	if len(f) < 3 {
+		return 0
+	}
+	n, _ := strconv.Atoi(f[2])
+	return n
 }
 
 func (l *Launcher) swaymsg(cmd string) error {

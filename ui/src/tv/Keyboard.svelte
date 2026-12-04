@@ -22,7 +22,7 @@
 
 <div class="kb">
   {#each rows as row, ri}
-    <div class="krow" data-nav-row>
+    <div class="krow" data-nav-row data-nav-grid>
       {#each row as k, ki}
         <button class="key focusable" data-nav data-nav-id={`kb-${ri}-${ki}`} data-nav-default={ri === 0 && ki === 0 ? '' : undefined} onclick={() => press(k)}>
           {shift ? k.toUpperCase() : k}
@@ -30,7 +30,7 @@
       {/each}
     </div>
   {/each}
-  <div class="krow" data-nav-row>
+  <div class="krow" data-nav-row data-nav-grid>
     <button class="key wide focusable" class:on={shift} data-nav data-nav-id="kb-shift" onclick={() => (shift = !shift)}>⇧</button>
     <button class="key wide focusable" data-nav data-nav-id="kb-sym" onclick={() => (symbols = !symbols)}>{symbols ? 'abc' : '#+='}</button>
     {#if url}

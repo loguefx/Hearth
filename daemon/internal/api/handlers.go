@@ -274,6 +274,30 @@ func (s *Server) appOpen(w http.ResponseWriter, r *http.Request) {
 	ok(w)
 }
 
+// appSignOut forgets a service's sign-in on this TV, like "Clear data" on a Fire TV.
+func (s *Server) appSignOut(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.ID == "jellyfin" {
+		s.jfLogout(w, r)
+		return
+	}
+	a, found := s.Catalog.Get(req.ID)
+	if !found || a.Kind == "native" {
+		jsonErr(w, http.StatusBadRequest, "nothing to sign out of")
+		return
+	}
+	if err := s.Launcher.SignOut(a.ID); err != nil {
+		jsonErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	ok(w)
+}
+
 // sameService guards the rule "a tile always opens the service you watched it on".
 func sameService(a catalog.App, link string) bool {
 	h := hostOf(link)
@@ -713,6 +737,12 @@ func (s *Server) Action(a string) {
 		s.Bus.Publish("home", nil)
 		return
 	case "menu":
+		// During native playback the menu button opens the player's own menu
+		// (subtitles, audio, speed), like the settings button on a Chromecast remote.
+		// (Sway owns the Menu key, so this goes to mpv directly.)
+		if s.Player != nil && s.Player.Playing() && s.Player.Command("script-message", "hearth", "menu") == nil {
+			return
+		}
 		_ = s.Launcher.Home()
 		s.Bus.Publish("quickpanel", nil)
 		return

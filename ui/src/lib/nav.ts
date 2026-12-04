@@ -2,6 +2,8 @@
 //
 // Mark focusable things with `data-nav` (and class "focusable"). Group a horizontal row
 // with `data-nav-row` so moving up/down returns to the item you last had in that row.
+// Rows that are stacked into a grid (the on-screen keyboard) add `data-nav-grid`: up/down
+// then goes straight to whatever is above/below, not to the last-used item.
 // A modal adds `data-nav-scope` so focus can't leave it. Long-pressing OK dispatches a
 // `longpress` event on the focused element.
 
@@ -155,7 +157,7 @@ export function move(dir: Dir): boolean {
 
   // Entering a different row: go back to the item last focused there.
   const row = best.closest('[data-nav-row]');
-  if (row && row !== curRow && !horizontal) {
+  if (row && row !== curRow && !horizontal && !row.hasAttribute('data-nav-grid')) {
     const remembered = rowMemory.get(row);
     if (remembered && remembered.isConnected && list.includes(remembered)) best = remembered;
   }

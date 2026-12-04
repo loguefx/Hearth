@@ -22,7 +22,7 @@ COMMON=(
   sway polkitd
   chromium mpv v4l-utils inputattach
   pipewire pipewire-pulse wireplumber
-  fonts-noto-core fonts-noto-color-emoji
+  fonts-noto-core fonts-noto-color-emoji fonts-inter
   libgl1-mesa-dri mesa-va-drivers
   unattended-upgrades cloud-guest-utils e2fsprogs zram-tools initramfs-tools
 )

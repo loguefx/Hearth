@@ -115,6 +115,7 @@ func run(log *slog.Logger, dev bool, listen, dataDir, mode, uiDir string, shell 
 	bus := events.New()
 	launch := launcher.New(log, mode, dataDir, extDir)
 	launch.MaxRunning = func() int { return settings.Get().MaxRunningApps }
+	launch.Shown = func(id string) { bus.Publish("launched", id) }
 
 	runDir := filepath.Join(os.TempDir(), fmt.Sprintf("hearth-%d", os.Getuid()))
 	if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {

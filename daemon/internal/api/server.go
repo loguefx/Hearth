@@ -97,6 +97,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/apps/uninstall", s.appUninstall)
 	api.HandleFunc("POST /api/apps/order", s.appOrder)
 	api.HandleFunc("POST /api/apps/open", s.appOpen)
+	api.HandleFunc("POST /api/apps/signout", s.appSignOut)
 	api.HandleFunc("GET /api/continue", s.continueList)
 	api.HandleFunc("POST /api/continue/open", s.continueOpen)
 	api.HandleFunc("POST /api/continue/remove", s.continueRemove)

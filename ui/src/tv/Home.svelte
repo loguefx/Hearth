@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type AppInfo, type Tile } from '../lib/api';
   import { focus, focusInitial, intercept } from '../lib/nav';
-  import { attempt, go, loadCatalog, loadContinue, openApp, toast, ui } from '../lib/store.svelte';
+  import { appById, attempt, canSignOut, go, loadCatalog, loadContinue, openApp, showOpening, signOutApp, toast, ui } from '../lib/store.svelte';
   import AppTile from './AppTile.svelte';
   import ContinueTile from './ContinueTile.svelte';
   import Icon from './Icon.svelte';
@@ -48,7 +48,8 @@
   }
 
   async function resume(t: Tile, mode: 'resume' | 'restart' | 'show' = 'resume') {
-    await attempt(api.openContinue(t.id, mode), `Couldn't open ${t.appName}`);
+    if (t.source === 'web') showOpening(appById(t.appId));
+    if (!(await attempt(api.openContinue(t.id, mode), `Couldn't open ${t.appName}`))) ui.opening = null;
   }
 
   function continueMenu(t: Tile) {
@@ -73,6 +74,7 @@
       items: [
         { label: 'Move', run: () => startMove(a.id) },
         { label: 'App info', run: () => go({ name: 'app', id: a.id }) },
+        ...(canSignOut(a) ? [{ label: 'Sign out', run: () => signOutApp(a) }] : []),
         {
           label: a.builtin ? 'Hide from Home' : 'Uninstall',
           danger: true,
@@ -126,11 +128,11 @@
   <header class="top" data-nav-row>
     <span class="greeting" class:hidden={!greetingVisible}>{greeting}</span>
     <span class="spacer"></span>
-    <button class="icon focusable" data-nav data-nav-id="top-search" onclick={() => go({ name: 'search' })} onfocus={() => (heroOpen = true)} aria-label="Search">
-      <Icon name="search" size="1.75rem" />
+    <button class="icon focusable" data-nav data-nav-id="top-search" onclick={() => go({ name: 'search' })} onfocus={() => (heroOpen = true)}>
+      <Icon name="search" size="1.5rem" /><span>Search</span>
     </button>
-    <button class="icon focusable" data-nav data-nav-id="top-settings" onclick={() => go({ name: 'settings' })} onfocus={() => (heroOpen = true)} aria-label="Settings">
-      <Icon name="gear" size="1.75rem" />
+    <button class="icon focusable" data-nav data-nav-id="top-settings" onclick={() => go({ name: 'settings' })} onfocus={() => (heroOpen = true)}>
+      <Icon name="gear" size="1.5rem" /><span>Settings</span>
     </button>
     <span class="clock">{clock}</span>
   </header>
@@ -147,29 +149,9 @@
   </section>
 
   <div class="rows">
-    {#if ui.continue.length}
-      <section class="row">
-        <h2 class="row-title">Continue watching</h2>
-        <div class="track" data-nav-row data-nav-track>
-          {#each ui.continue as t, i (t.id)}
-            <ContinueTile
-              tile={t}
-              first={i === 0}
-              onfocus={() => {
-                hero = t;
-                heroOpen = true;
-              }}
-              onclick={() => resume(t)}
-              onlongpress={() => continueMenu(t)}
-            />
-          {/each}
-        </div>
-      </section>
-    {/if}
-
     <section class="row">
       <h2 class="row-title">Apps</h2>
-      <div class="track" data-nav-row data-nav-track onfocusin={() => (heroOpen = false)}>
+      <div class="track" data-nav-row data-nav-track>
         {#if ui.installed.length === 0}
           <button class="first focusable lift" data-nav data-nav-default data-nav-id="store-first" onclick={() => go({ name: 'store' })}>
             <Icon name="plus" size="2rem" /> Get your first apps
@@ -178,7 +160,7 @@
           {#each ui.installed as a, i (a.id)}
             <AppTile
               app={a}
-              first={i === 0 && !ui.continue.length}
+              first={i === 0}
               moving={moving === a.id}
               onclick={() => (moving ? (moving = null) : openApp(a))}
               onlongpress={() => appMenu(a)}
@@ -191,6 +173,26 @@
         {/if}
       </div>
     </section>
+    {#if ui.continue.length}
+      <section class="row">
+        <h2 class="row-title">Continue watching</h2>
+        <div class="track" data-nav-row data-nav-track>
+          {#each ui.continue as t, i (t.id)}
+            <ContinueTile
+              tile={t}
+              first={false}
+              onfocus={() => {
+                hero = t;
+                heroOpen = true;
+              }}
+              onclick={() => resume(t)}
+              onlongpress={() => continueMenu(t)}
+            />
+          {/each}
+        </div>
+      </section>
+    {/if}
+
     {#if moving}
       <p class="hint dim">Use ◀ ▶ to move · OK to place</p>
     {/if}
@@ -251,13 +253,18 @@
   .spacer {
     flex: 1;
   }
+  /* Search and Settings: labelled pills, so they're easy to find from the couch. */
   .icon {
-    width: 3.5rem;
-    height: 3.5rem;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
+    height: 3.25rem;
+    padding: 0 1.375rem 0 1.125rem;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.625rem;
+    font-size: 1.375rem;
+    font-weight: 600;
     color: var(--text-dim);
+    background: var(--surface);
   }
   .icon:focus {
     color: var(--bg);
@@ -273,7 +280,7 @@
   .hero {
     position: relative;
     padding: 0 var(--safe-x);
-    height: 21rem;
+    height: 15rem;
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
@@ -320,7 +327,8 @@
     padding-top: 2.5rem;
     display: flex;
     flex-direction: column;
-    gap: var(--row-gap);
+    /* Room for the focused app's name under its tile. */
+    gap: calc(var(--row-gap) + 1rem);
   }
   .row-title {
     padding: 0 var(--safe-x);

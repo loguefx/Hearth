@@ -54,6 +54,8 @@ export const ui = $state({
   update: null as UpdateStatus | null,
   /** Bumped when native playback ends, so open pages can refresh progress. */
   played: 0,
+  // The "Opening Netflix" splash shown while an app's window starts.
+  opening: null as AppInfo | null,
   /** A screen with its own on-screen keyboard (Search) takes text typed on the phone. */
   textTarget: null as ((text: string) => void) | null,
 });
@@ -163,7 +165,46 @@ export async function openApp(app: AppInfo) {
     return connectJellyfin(() => go({ name: 'jellyfin' }));
   }
   if (!app.available) return toast(`${app.name} isn't available yet`, app.note);
-  await attempt(api.open(app.id), `Couldn't open ${app.name}`);
+  showOpening(app);
+  if (!(await attempt(api.open(app.id), `Couldn't open ${app.name}`))) ui.opening = null;
+}
+
+let openingTimer: number | undefined;
+/** Cover the wait while an app starts. Cleared when its window is up (or after a while). */
+export function showOpening(app: AppInfo | undefined) {
+  if (!app || ui.state?.dev || app.kind === 'native') return;
+  ui.opening = app;
+  clearTimeout(openingTimer);
+  openingTimer = window.setTimeout(() => (ui.opening = null), 25000);
+}
+
+/** Can this app be signed out of on the TV? (Websites keep a sign-in; Jellyfin a token.) */
+export function canSignOut(app: AppInfo) {
+  if (app.id === 'jellyfin') return !!ui.state?.jellyfin.connected;
+  return app.kind === 'web' || app.kind === 'leanback' || app.kind === 'custom';
+}
+
+/** Ask, then forget this service's sign-in on this TV (like "Clear data" on a Fire TV). */
+export function signOutApp(app: AppInfo, then?: () => void) {
+  ui.menu = {
+    title: `Sign out of ${app.name}?`,
+    items: [
+      {
+        label: 'Sign out',
+        danger: true,
+        run: async () => {
+          if (app.id === 'jellyfin') {
+            const st = await attempt(api.jfLogout(), "Couldn't sign out");
+            if (st) ui.state = st;
+          } else if (!(await attempt(api.signOut(app.id), "Couldn't sign out"))) return;
+          loadContinue();
+          toast(`Signed out of ${app.name}`, app.id === 'jellyfin' ? undefined : 'Next time it opens at the sign-in page.', '✓');
+          then?.();
+        },
+      },
+      { label: 'Cancel', run: () => {} },
+    ],
+  };
 }
 
 // --- live events ---
@@ -180,7 +221,12 @@ export function connectEvents() {
   es.onmessage = (m) => {
     const ev = JSON.parse(m.data) as { type: string; data: any };
     switch (ev.type) {
+      case 'launched':
+        // The app is in front now; drop the splash once it's out of sight.
+        setTimeout(() => (ui.opening = null), 500);
+        break;
       case 'home':
+        ui.opening = null;
         goHome();
         loadContinue();
         break;

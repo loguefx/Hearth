@@ -1,7 +1,7 @@
 <script lang="ts">
   // First-boot setup: four quick screens (network, name, time zone, apps).
   import { api, type SystemInfo, type WifiStatus } from '../lib/api';
-  import { focusInitial } from '../lib/nav';
+  import { focusInitial, onBack } from '../lib/nav';
   import { attempt, loadCatalog, loadState, saveSettings, ui } from '../lib/store.svelte';
   import { pickZone, setZone, timeIn, usCanada, type TZInfo } from '../lib/timezone';
   import Icon from './Icon.svelte';
@@ -36,6 +36,16 @@
     const t = setInterval(() => (now = new Date()), 15000);
     return () => clearInterval(t);
   });
+
+  // Back while typing a name: return to the name suggestions.
+  $effect(() =>
+    onBack(() => {
+      if (!typing) return false;
+      typing = false;
+      setTimeout(() => focusInitial(), 30);
+      return true;
+    }),
+  );
 
   function next() {
     step++;

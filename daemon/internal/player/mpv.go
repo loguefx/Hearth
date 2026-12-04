@@ -3,6 +3,7 @@ package player
 
 import (
 	"bufio"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -14,6 +15,11 @@ import (
 	"sync"
 	"time"
 )
+
+// The on-screen controls (progress bar, skipping, subtitle/audio/speed menu).
+//
+//go:embed hearth.lua
+var osdScript []byte
 
 type Request struct {
 	URL        string
@@ -210,40 +216,52 @@ func (p *Player) call(sock string, args ...any) (any, error) {
 func (p *Player) writeConfig() (string, error) {
 	inputConf := filepath.Join(p.runDir, "input.conf")
 	mpvConf := filepath.Join(p.runDir, "mpv.conf")
+	script := filepath.Join(p.runDir, "hearth.lua")
+	// Remote buttons go to the overlay script, which draws its own Chromecast-style controls.
 	input := `# Hearth remote mapping
-ESC        quit-watch-later
-BS         quit-watch-later
-Back       quit-watch-later
+ESC        script-message hearth back
+BS         script-message hearth back
+Back       script-message hearth back
 q          quit-watch-later
-ENTER      cycle pause
+STOP       quit-watch-later
+ENTER      script-message hearth ok
+KP_ENTER   script-message hearth ok
 SPACE      cycle pause
 PLAYPAUSE  cycle pause
 PLAY       set pause no
 PAUSE      set pause yes
-STOP       quit-watch-later
-LEFT       seek -10
-RIGHT      seek 10
-REWIND     seek -30
-FORWARD    seek 30
+LEFT       repeatable script-message hearth left
+RIGHT      repeatable script-message hearth right
+UP         repeatable script-message hearth up
+DOWN       repeatable script-message hearth down
+REWIND     repeatable script-message hearth rewind
+FORWARD    repeatable script-message hearth forward
+MENU       script-message hearth menu
+m          script-message hearth menu
 NEXT       playlist-next
 PREV       playlist-prev
-UP         script-binding osc/visibility
-DOWN       script-binding osc/visibility
 `
 	conf := fmt.Sprintf(`input-conf=%s
-input-default-bindings=yes
+input-default-bindings=no
+osc=no
+script=%s
+osd-bar=no
+osd-on-seek=no
 osd-font="Inter"
 osd-font-size=36
-osd-bar-h=1.2
 osd-color="#F2F3F5"
 osd-border-size=0
 osd-shadow-offset=1
-script-opts=osc-layout=bottombar,osc-seekbarstyle=bar,osc-hidetimeout=4000,osc-fadeduration=150,osc-boxalpha=40,osc-deadzonesize=1
 sub-font="Inter"
 sub-font-size=44
+sub-border-size=2.5
+sub-shadow-offset=1
 cursor-autohide=500
 background-color="#0E0F12"
-`, inputConf)
+`, inputConf, script)
+	if err := os.WriteFile(script, osdScript, 0o644); err != nil {
+		return "", err
+	}
 	if err := os.WriteFile(inputConf, []byte(input), 0o644); err != nil {
 		return "", err
 	}

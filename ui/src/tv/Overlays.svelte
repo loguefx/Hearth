@@ -65,6 +65,13 @@
   }
 </script>
 
+{#if ui.opening}
+  <div class="opening" style="--c: {ui.opening.color}; --ink: {ui.opening.ink}">
+    <div class="opening-mark">{ui.opening.name}</div>
+    <div class="opening-dots"><span></span><span></span><span></span></div>
+  </div>
+{/if}
+
 {#if ui.menu}
   <div class="scrim" data-nav-scope>
     <div class="menu">
@@ -405,5 +412,64 @@
     color: #fff;
     font-size: 1.25rem;
     font-weight: 600;
+  }
+  /* App launch splash: the service's colour and name while its window starts. */
+  .opening {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 3rem;
+    background: radial-gradient(60% 60% at 50% 45%, color-mix(in srgb, var(--c) 35%, var(--bg)), var(--bg) 75%);
+    animation: opening-in 220ms var(--ease) both;
+  }
+  @keyframes opening-in {
+    from {
+      opacity: 0;
+    }
+  }
+  .opening-mark {
+    min-width: 22rem;
+    padding: 2.5rem 3.5rem;
+    border-radius: 1.75rem;
+    background: var(--c);
+    color: var(--ink);
+    font-size: 3rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    text-align: center;
+    box-shadow: 0 2rem 5rem rgb(0 0 0 / 0.45);
+    animation: opening-pop 420ms var(--ease) both;
+  }
+  @keyframes opening-pop {
+    from {
+      transform: scale(0.92);
+      opacity: 0;
+    }
+  }
+  .opening-dots {
+    display: flex;
+    gap: 0.75rem;
+  }
+  .opening-dots span {
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: 50%;
+    background: var(--text);
+    opacity: 0.25;
+    animation: opening-dot 1.2s ease-in-out infinite;
+  }
+  .opening-dots span:nth-child(2) {
+    animation-delay: 0.2s;
+  }
+  .opening-dots span:nth-child(3) {
+    animation-delay: 0.4s;
+  }
+  @keyframes opening-dot {
+    50% {
+      opacity: 1;
+    }
   }
 </style>

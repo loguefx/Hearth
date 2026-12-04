@@ -214,6 +214,7 @@ export const api = {
   refreshCatalog: () => post<{ apps: AppInfo[]; installed: AppInfo[]; sourceErrors: Record<string, string> }>('/api/catalog/refresh'),
   install: (id: string) => post('/api/apps/install', { id }),
   uninstall: (id: string) => post('/api/apps/uninstall', { id }),
+  signOut: (id: string) => post('/api/apps/signout', { id }),
   order: (ids: string[]) => post('/api/apps/order', { ids }),
   open: (id: string, url?: string) => post('/api/apps/open', { id, url }),
   continue: () => get<Tile[]>('/api/continue'),

@@ -2,7 +2,8 @@
   // Jellyfin, browsed natively: Continue watching, Next up, and each library's newest.
   import { api, type JfCard as Card, type JfHome } from '../lib/api';
   import { focusInitial } from '../lib/nav';
-  import { attempt, go, ui } from '../lib/store.svelte';
+  import { appById, attempt, go, goHome, signOutApp, ui } from '../lib/store.svelte';
+  import { connectJellyfin } from '../lib/jellyfin';
   import Icon from './Icon.svelte';
   import JfCard from './JfCard.svelte';
 
@@ -38,6 +39,18 @@
     go({ name: 'jf-item', id: c.id });
   }
 
+  function more() {
+    const app = appById('jellyfin');
+    ui.menu = {
+      title: 'Jellyfin',
+      items: [
+        { label: 'Refresh', run: load },
+        { label: 'Switch server or user', run: () => connectJellyfin(() => load()) },
+        ...(app ? [{ label: 'Sign out', danger: true, run: () => signOutApp(app, goHome) }] : []),
+      ],
+    };
+  }
+
   const empty = $derived(!!data && !data.resume.length && !data.nextUp.length && !data.libraries.some((l) => l.latest.length));
   const server = $derived(data?.server.replace(/^https?:\/\//, '') ?? '');
   function meta(c: Card) {
@@ -54,7 +67,16 @@
 
   <header class="top">
     <span class="brand"><span class="logo"></span>Jellyfin</span>
-    <span class="dim server">{server}</span>
+    <nav class="menu" data-nav-row>
+      <button class="tab focusable active" data-nav data-nav-id="jf-tab-home" onclick={() => document.querySelector<HTMLElement>('.rows [data-nav]')?.focus()}>Home</button>
+      {#each data?.libraries ?? [] as lib (lib.id)}
+        <button class="tab focusable" data-nav data-nav-id={'jf-tab-' + lib.id} onclick={() => go({ name: 'jf-library', id: lib.id, title: lib.name })}>{lib.name}</button>
+      {/each}
+      <button class="tab icon focusable" data-nav data-nav-id="jf-tab-search" onclick={() => go({ name: 'search' })} aria-label="Search"><Icon name="search" size="1.5rem" /></button>
+      <button class="tab icon focusable" data-nav data-nav-id="jf-tab-more" onclick={more} aria-label="Options"><Icon name="gear" size="1.5rem" /></button>
+    </nav>
+    <span class="spacer"></span>
+    <span class="dim server">{ui.state?.jellyfin.user ? ui.state.jellyfin.user + ' · ' : ''}{server}</span>
   </header>
 
   {#if error}
@@ -179,6 +201,33 @@
   }
   .server {
     font-size: 1.25rem;
+  }
+  .spacer {
+    flex: 1;
+  }
+  .menu {
+    display: flex;
+    gap: 0.5rem;
+    margin-left: 1.5rem;
+  }
+  .tab {
+    font-size: 1.375rem;
+    font-weight: 600;
+    padding: 0.625rem 1.25rem;
+    border-radius: 999px;
+    color: var(--text-dim);
+  }
+  .tab.active {
+    color: var(--text);
+  }
+  .tab.icon {
+    padding: 0.625rem;
+    display: grid;
+    place-items: center;
+  }
+  .tab:focus {
+    background: var(--text);
+    color: var(--bg);
   }
   .hero {
     position: relative;
