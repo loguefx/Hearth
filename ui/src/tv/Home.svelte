@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { api, type AppInfo, type Featured, type Tile } from '../lib/api';
+  import { api, type AppInfo, type Featured, type NewItem, type Tile } from '../lib/api';
+  import NewTile from './NewTile.svelte';
   import { averageColor, blur } from '../lib/blurhash';
   import { focus, focusInitial, intercept } from '../lib/nav';
   import { appById, attempt, canSignOut, go, loadCatalog, loadContinue, openApp, showOpening, signOutApp, tintFrom, toast, ui } from '../lib/store.svelte';
@@ -32,6 +33,19 @@
     void ui.state?.settings.artTint;
     tintFrom(hero ? hero.color : feat ? averageColor(feat.backdropHash) : null);
   });
+
+  // New for you: new episodes and seasons of shows you watch in streaming apps.
+  let fresh = $state<NewItem[]>([]);
+  $effect(() => {
+    void ui.state?.profile.id; // per person
+    void ui.state?.settings.tmdbSet;
+    api.whatsNew().then((r) => (fresh = r.items)).catch(() => {});
+  });
+  function openNew(n: NewItem) {
+    const app = appById(n.appId);
+    showOpening(app);
+    attempt(api.open(n.appId, n.url), `Couldn't open ${n.appName}`).then((ok) => !ok && (ui.opening = null));
+  }
 
   function featMeta(f: Featured) {
     return [f.type === 'Episode' ? f.subtitle : f.year ? String(f.year) : f.subtitle, f.rating, f.minutes && f.type !== 'Series' ? `${f.minutes} min` : ''].filter(Boolean);
@@ -262,6 +276,17 @@
               onclick={() => resume(t)}
               onlongpress={() => continueMenu(t)}
             />
+          {/each}
+        </div>
+      </section>
+    {/if}
+
+    {#if fresh.length}
+      <section class="row">
+        <h2 class="row-title">New for you</h2>
+        <div class="track" data-nav-row data-nav-track onfocusin={leaveContinue}>
+          {#each fresh as n (n.appId + n.show)}
+            <NewTile item={n} onclick={() => openNew(n)} />
           {/each}
         </div>
       </section>
@@ -508,6 +533,11 @@
   .rows {
     position: relative;
     flex: 1;
+    min-height: 0;
+    /* More rows than fit: the remote scrolls them into view (no scrollbar on a TV). */
+    overflow-y: auto;
+    scrollbar-width: none;
+    padding-bottom: 4rem;
     padding-top: 2.5rem;
     display: flex;
     flex-direction: column;

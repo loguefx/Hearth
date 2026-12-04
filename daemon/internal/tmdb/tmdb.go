@@ -79,6 +79,7 @@ type Client struct {
 
 	mu    sync.Mutex
 	cache map[string]cached
+	shows map[string]cachedShow
 }
 
 type cached struct {

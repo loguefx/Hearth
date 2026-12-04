@@ -126,6 +126,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/jellyfin/image", s.jfImage)
 	api.HandleFunc("GET /api/jellyfin/home", s.jfHome)
 	api.HandleFunc("GET /api/featured", s.featured)
+	api.HandleFunc("GET /api/whatsnew", s.whatsNew)
 	api.HandleFunc("POST /api/pair/invite", s.pairInvite)
 	api.HandleFunc("GET /api/nowplaying", s.nowPlaying)
 	api.HandleFunc("POST /api/search/tv", s.searchTV)

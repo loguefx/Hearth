@@ -177,3 +177,8 @@ button {
     --dur: 0ms;
   }
 }
+
+/* Scrolling a row into view leaves room for the focused item's zoom and its caption. */
+[data-nav] {
+  scroll-margin: 1.5rem 0 3.5rem;
+}

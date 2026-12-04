@@ -255,6 +255,22 @@ export interface Featured extends JfCard {
   reason: 'resume' | 'next' | 'new';
 }
 
+/** "New for you": something new about a show you watch in a streaming app. */
+export interface NewItem {
+  show: string;
+  appId: string;
+  appName: string;
+  color: string;
+  ink: string;
+  kind: 'new-season' | 'new-episode' | 'upcoming';
+  label: string;
+  episode?: string;
+  poster?: string;
+  backdrop?: string;
+  date: string;
+  url: string;
+}
+
 export interface JfHome {
   server: string;
   resume: JfCard[];
@@ -358,6 +374,7 @@ export const api = {
     post('/api/pair/finish', { id, code, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
   jfHome: () => get<JfHome>('/api/jellyfin/home'),
   featured: () => get<Featured[]>('/api/featured'),
+  whatsNew: () => get<{ enabled: boolean; items: NewItem[] }>('/api/whatsnew'),
   jfLibrary: (id: string, start = 0) =>
     get<{ items: JfCard[]; total: number }>(`/api/jellyfin/library?id=${encodeURIComponent(id)}&start=${start}`),
   jfItem: (id: string, season?: string) =>
