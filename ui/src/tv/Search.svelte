@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { api, type SearchResult } from '../lib/api';
   import { appById, attempt, go, openApp, ui } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
   import Keyboard from './Keyboard.svelte';
 
-  let query = $state('');
+  let { q = '' }: { q?: string } = $props();
+  let query = $state(untrack(() => q)); // a search sent from the phone remote
   let results = $state<SearchResult[]>([]);
   let loading = $state(false);
   let seq = 0;

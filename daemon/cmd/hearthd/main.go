@@ -176,6 +176,14 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 		bus.Publish("notice", msg)
 	}
 	go launch.Watchdog(ctx)
+	if !dev { // on a dev PC these are the developer's own controllers
+		started := time.Now()
+		go input.WatchGamepads(ctx, func(a, _ string) { srv.GamepadAction(a) }, func(name string) {
+			if time.Since(started) > 10*time.Second { // not for the ones already there at boot
+				bus.Publish("notice", map[string]string{"title": "Controller connected", "detail": name})
+			}
+		})
+	}
 	play.OnHang = func() {
 		bus.Publish("notice", map[string]string{"title": "The player stopped responding", "detail": "It was closed. Press Play to try again."})
 	}

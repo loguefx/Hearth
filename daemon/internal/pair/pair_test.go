@@ -44,3 +44,21 @@ func TestPairingLockout(t *testing.T) {
 		t.Fatal("correct code accepted after 5 wrong attempts")
 	}
 }
+
+func TestInvite(t *testing.T) {
+	s := Open(t.TempDir() + "/d.json")
+	inv := s.Invite()
+	if _, err := s.Accept("nope", "x"); err == nil {
+		t.Fatal("bad invite accepted")
+	}
+	tok, err := s.Accept(inv, "Pixel")
+	if err != nil || tok == "" {
+		t.Fatal(err)
+	}
+	if d, ok := s.Check(tok); !ok || d.Name != "Pixel" {
+		t.Fatal("token doesn't work")
+	}
+	if _, err := s.Accept(inv, "again"); err == nil {
+		t.Fatal("invite reused")
+	}
+}

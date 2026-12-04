@@ -168,10 +168,20 @@
     };
   }
 
+  // The QR code pairs a phone on scan (a one-time invite, renewed while this is open).
+  let invite = $state('');
+  $effect(() => {
+    if (current !== 'remotes') return;
+    const get = () => api.pairInvite().then((r) => (invite = r.url)).catch(() => {});
+    get();
+    const t = setInterval(get, 4 * 60_000);
+    return () => clearInterval(t);
+  });
   const qr = $derived.by(() => {
-    if (!ui.state?.remoteUrl) return '';
+    const url = invite || ui.state?.remoteUrl;
+    if (!url) return '';
     const q = qrcode(0, 'M');
-    q.addData(ui.state.remoteUrl);
+    q.addData(url);
     q.make();
     return q.createSvgTag({ cellSize: 6, margin: 2, scalable: true });
   });
@@ -350,7 +360,7 @@
           <div class="qr">{@html qr}</div>
           <div>
             <p class="st-title">Use your phone as a remote</p>
-            <p class="dim st-detail">Scan the code, or open <b>{ui.state.remoteUrl}</b> on a phone on the same Wi-Fi. A code appears here to confirm it.</p>
+            <p class="dim st-detail">Scan the code with your phone's camera to pair it straight away. Or open <b>{ui.state.remoteUrl}</b> on a phone on the same Wi-Fi and enter the code that appears here.</p>
           </div>
         </div>
         <SettingRow navId="first-remotes" label="TV remote (HDMI-CEC)" value={cec?.available ? 'Connected' : 'Not available'} onclick={() => (current = 'cec')} />

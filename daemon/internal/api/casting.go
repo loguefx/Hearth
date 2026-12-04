@@ -82,3 +82,14 @@ func (s *Server) playerCommand(cmd string, seconds float64) {
 		_ = s.Player.Command("seek", 0, "absolute")
 	}
 }
+
+// GamepadAction handles a game controller press. In YouTube's TV interface (and other
+// "leanback" apps) the page reads controllers itself, so only Home and Menu go through.
+func (s *Server) GamepadAction(a string) {
+	if a != "home" && a != "menu" {
+		if app, ok := s.Catalog.Get(s.Launcher.Foreground()); ok && app.Kind == "leanback" {
+			return
+		}
+	}
+	s.Action(a)
+}

@@ -9,7 +9,7 @@ export type View =
   | { name: 'app'; id: string }
   | { name: 'sources' }
   | { name: 'settings'; section?: string }
-  | { name: 'search' }
+  | { name: 'search'; q?: string }
   | { name: 'files'; path?: string }
   | { name: 'jellyfin' }
   | { name: 'jf-library'; id: string; title: string }
@@ -224,7 +224,7 @@ export function connectEvents() {
   es.onerror = () => (ui.connected = false);
   es.onmessage = (m) => {
     const ev = JSON.parse(m.data) as { type: string; data: any };
-    if (['key', 'text', 'home', 'launched', 'played', 'pair', 'paired', 'cast', 'notice', 'quickpanel'].includes(ev.type)) ui.activity++;
+    if (['key', 'text', 'search', 'home', 'launched', 'played', 'pair', 'paired', 'cast', 'notice', 'quickpanel'].includes(ev.type)) ui.activity++;
     switch (ev.type) {
       case 'launched':
         // The app is in front now; drop the splash once it's out of sight.
@@ -236,6 +236,13 @@ export function connectEvents() {
         goHome();
         loadContinue();
         loadState();
+        break;
+      case 'search':
+        ui.opening = null;
+        ui.menu = null;
+        ui.prompt = null;
+        if (ui.view.name === 'search' && ui.textTarget) ui.textTarget(ev.data);
+        else go({ name: 'search', q: ev.data });
         break;
       case 'notice':
         toast(ev.data.title, ev.data.detail || undefined, '▶');

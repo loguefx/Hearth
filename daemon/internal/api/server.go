@@ -86,6 +86,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/hello", s.hello)
 	mux.HandleFunc("POST /api/pair/start", s.pairStart)
 	mux.HandleFunc("POST /api/pair/finish", s.pairFinish)
+	mux.HandleFunc("POST /api/pair/accept", s.pairAccept)
 
 	// Authenticated API.
 	api := http.NewServeMux()
@@ -110,6 +111,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/jellyfin/image", s.jfImage)
 	api.HandleFunc("GET /api/jellyfin/home", s.jfHome)
 	api.HandleFunc("GET /api/featured", s.featured)
+	api.HandleFunc("POST /api/pair/invite", s.pairInvite)
+	api.HandleFunc("GET /api/nowplaying", s.nowPlaying)
+	api.HandleFunc("POST /api/search/tv", s.searchTV)
+	api.HandleFunc("POST /api/player/seek", s.playerSeek)
 	api.HandleFunc("POST /api/app/alive", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Host string }
 		if readJSON(w, r, &req) {

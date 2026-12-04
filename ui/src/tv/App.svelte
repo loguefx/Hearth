@@ -48,7 +48,7 @@
         {:else if ui.view.name === 'settings'}
           <Settings section={ui.view.section} />
         {:else if ui.view.name === 'search'}
-          <Search />
+          <Search q={ui.view.q} />
         {:else if ui.view.name === 'files'}
           <Files path={ui.view.path} />
         {:else if ui.view.name === 'jellyfin'}

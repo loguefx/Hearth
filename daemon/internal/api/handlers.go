@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -586,6 +587,7 @@ func (s *Server) playJellyfinAt(id string, startAt float64, hasStart bool) error
 	s.wakeTV()
 	return s.Player.Play(player.Request{
 		URL: s.Jellyfin.StreamURL(it.ID), Title: title, Start: start, Extras: extras, OnNext: onNext,
+		Artwork:    func() string { c := toCard(it); return cmp.Or(c.Wide, c.Backdrop, c.Poster) }(),
 		OnProgress: func(pos, dur float64, paused bool) { _ = s.Jellyfin.Report(ctx, "progress", it.ID, pos, paused) },
 		OnStop: func(pos, dur float64) {
 			_ = s.Jellyfin.Report(ctx, "stop", it.ID, pos, false)
@@ -1071,4 +1073,103 @@ func (s *Server) wifiConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, network.GetStatus(r.Context()))
+}
+
+// --- phone remote: QR pairing, now playing ------------------------------------------
+
+// pairInvite makes a QR-code link that pairs a phone on scan (shown on the TV).
+func (s *Server) pairInvite(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]string{"url": s.remoteURL() + "#pair=" + s.Pairs.Invite()})
+}
+
+// pairAccept: a phone that scanned the TV's QR code.
+func (s *Server) pairAccept(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Invite, Name string
+		TZ           string `json:"tz"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = "Phone"
+	}
+	token, err := s.Pairs.Accept(req.Invite, name)
+	if err != nil {
+		jsonErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if !s.Dev && req.TZ != "" && clock.Unset() && clock.Valid(req.TZ) {
+		if err := clock.Set(req.TZ); err == nil {
+			s.Bus.Publish("timezone", req.TZ)
+		}
+	}
+	http.SetCookie(w, &http.Cookie{Name: "sb_token", Value: token, Path: "/", HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, MaxAge: 400 * 24 * 3600})
+	s.Bus.Publish("paired", nil)
+	s.notice(name+" paired", "It can now control this TV.")
+	ok(w)
+}
+
+// nowPlaying for the phone remote: the player, or the web app on screen (from its last
+// progress report).
+func (s *Server) nowPlaying(w http.ResponseWriter, r *http.Request) {
+	type np struct {
+		player.NowPlaying
+		Subtitle string `json:"subtitle,omitempty"`
+		App      string `json:"app,omitempty"`
+		Seekable bool   `json:"seekable"`
+	}
+	if n, ok := s.Player.Now(); ok {
+		out := np{NowPlaying: n, Seekable: n.Duration > 0}
+		if parts := strings.SplitN(n.Title, " · ", 2); len(parts) == 2 {
+			out.Title, out.Subtitle = parts[0], parts[1]
+		}
+		writeJSON(w, out)
+		return
+	}
+	fg := s.Launcher.Foreground()
+	for _, e := range s.Watch.List() {
+		if e.AppID == fg && time.Since(e.UpdatedAt) < 30*time.Second {
+			app, _ := s.Catalog.Get(fg)
+			writeJSON(w, np{NowPlaying: player.NowPlaying{Title: e.Title, Artwork: e.Artwork, Position: e.Position, Duration: e.Duration},
+				Subtitle: e.Subtitle, App: app.Name})
+			return
+		}
+	}
+	writeJSON(w, nil)
+}
+
+func (s *Server) playerSeek(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Position float64 }
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if !s.Player.Playing() {
+		jsonErr(w, http.StatusConflict, "nothing is playing")
+		return
+	}
+	_ = s.Player.Command("seek", max(0, req.Position), "absolute")
+	ok(w)
+}
+
+// searchTV: "Search the TV" from the phone remote (typed or dictated). Hearth comes to the
+// front and shows the results.
+func (s *Server) searchTV(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Q string }
+	if !readJSON(w, r, &req) {
+		return
+	}
+	q := strings.TrimSpace(clip(req.Q, 200))
+	if q == "" {
+		jsonErr(w, http.StatusBadRequest, "nothing to search for")
+		return
+	}
+	if s.Player.Playing() {
+		s.Player.Stop()
+	}
+	_ = s.Launcher.Home()
+	s.Bus.Publish("search", q)
+	ok(w)
 }

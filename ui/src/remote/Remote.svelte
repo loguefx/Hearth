@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, ApiError, type AppInfo } from '../lib/api';
+  import { api, ApiError, type AppInfo, type NowPlaying } from '../lib/api';
   import Icon from '../tv/Icon.svelte';
 
   type Tab = 'remote' | 'cast' | 'apps';
@@ -14,6 +14,10 @@
   let link = $state('');
   let apps = $state<AppInfo[]>([]);
   let flash = $state('');
+  // Scanned the QR code on the TV: pairing needs no code.
+  let invite = $state(new URLSearchParams(location.hash.slice(1)).get('pair') ?? '');
+  let np = $state<NowPlaying | null>(null);
+  let seeking = $state<number | null>(null);
 
   function guessName() {
     const ua = navigator.userAgent;
@@ -29,16 +33,36 @@
       tvName = h.tvName;
       document.documentElement.dataset.theme = h.theme;
       phase = h.paired ? 'ready' : 'pair-name';
-      if (h.paired) loadApps();
+      if (h.paired) {
+        loadApps();
+        dropInvite();
+      }
     } catch {
       phase = 'offline';
     }
   }
   init();
 
+  function dropInvite() {
+    invite = '';
+    if (location.hash) history.replaceState(null, '', location.pathname);
+  }
+
   async function startPair() {
     error = '';
     localStorage.setItem('sb-name', deviceName);
+    if (invite) {
+      try {
+        await api.pairAccept(invite, deviceName);
+        dropInvite();
+        phase = 'ready';
+        loadApps();
+      } catch (e) {
+        error = (e as Error).message + ' You can pair with a code instead.';
+        dropInvite();
+      }
+      return;
+    }
     try {
       pairId = (await api.pairStart(deviceName)).id;
       code = '';
@@ -86,14 +110,45 @@
     setTimeout(() => (flash = ''), 2500);
   }
 
-  // Touchpad: swipe = arrows (keeps stepping while you drag), tap = OK.
-  let sx = 0, sy = 0, moved = false, down = false;
+  // What's playing on the TV (the card above the touchpad), refreshed every 2 s.
+  $effect(() => {
+    if (phase !== 'ready' || tab !== 'remote') return;
+    const poll = () => {
+      if (document.visibilityState === 'visible') api.nowPlaying().then((v) => (np = v)).catch(() => {});
+    };
+    poll();
+    const t = setInterval(poll, 2000);
+    return () => clearInterval(t);
+  });
+  function clock(sec: number) {
+    sec = Math.max(0, Math.floor(sec));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return (h ? `${h}:${String(m).padStart(2, '0')}` : `${m}`) + `:${String(s).padStart(2, '0')}`;
+  }
+  async function seekTo(pos: number) {
+    buzz();
+    seeking = null;
+    await api.seek(pos).catch(() => {});
+    if (np) np.position = pos;
+  }
+
+  // Touchpad: swipe = arrows (keeps stepping while you drag), tap = OK, hold = menu.
+  let sx = 0, sy = 0, moved = false, down = false, held = false;
+  let holdTimer: number | undefined;
   function pdown(e: PointerEvent) {
     down = true;
     moved = false;
+    held = false;
     sx = e.clientX;
     sy = e.clientY;
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    clearTimeout(holdTimer);
+    holdTimer = window.setTimeout(() => {
+      if (down && !moved) {
+        held = true;
+        send('menu');
+      }
+    }, 550);
   }
   function pmove(e: PointerEvent) {
     if (!down) return;
@@ -107,8 +162,33 @@
     sy = e.clientY;
   }
   function pup() {
-    if (down && !moved) send('ok');
+    clearTimeout(holdTimer);
+    if (down && !moved && !held) send('ok');
     down = false;
+  }
+
+  // Search the TV: typed, or spoken with the keyboard's microphone. Browsers only allow
+  // their own speech recognition on secure pages, so the mic button appears only there.
+  let q = $state('');
+  let listening = $state(false);
+  const Speech = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+  const canListen = !!Speech && window.isSecureContext;
+  async function searchTV() {
+    if (!q.trim()) return;
+    buzz();
+    await api.searchTV(q).then(() => note('Searching on ' + tvName)).catch((e) => note(e.message));
+    q = '';
+  }
+  function listen() {
+    const r = new Speech();
+    r.lang = navigator.language;
+    r.onresult = (e: any) => {
+      q = e.results[0][0].transcript;
+      searchTV();
+    };
+    r.onend = () => (listening = false);
+    listening = true;
+    r.start();
   }
 
   async function sendText() {
@@ -153,7 +233,7 @@
       <h1>Pair with {tvName}</h1>
       <p class="dim">Give this phone a name so you can recognize it later.</p>
       <input bind:value={deviceName} maxlength="40" autocomplete="off" />
-      <button class="btn primary" onclick={startPair}>Continue</button>
+      <button class="btn primary" onclick={startPair}>{invite ? 'Pair' : 'Continue'}</button>
       {#if error}<p class="err">{error}</p>{/if}
     </div>
   {:else if phase === 'pair-code'}
@@ -168,6 +248,42 @@
   {:else}
     <main>
       {#if tab === 'remote'}
+        <form class="search" onsubmit={(e) => { e.preventDefault(); searchTV(); }}>
+          <span class="sicon"><Icon name="search" size="1.1rem" /></span>
+          <input bind:value={q} placeholder={canListen ? 'Search the TV' : 'Search the TV (tap 🎤 on your keyboard to speak)'} autocomplete="off" enterkeyhint="search" />
+          {#if canListen}
+            <button class="mic" class:on={listening} type="button" onclick={listen} aria-label="Speak">🎤</button>
+          {/if}
+        </form>
+        {#if np}
+          <section class="np">
+            {#if np.artwork}<img src={np.artwork} alt="" />{/if}
+            <div class="np-text">
+              <p class="np-app dim">{np.app ? `Playing in ${np.app}` : 'Now playing'}{np.paused ? ' · Paused' : ''}</p>
+              <p class="np-title">{np.title}</p>
+              {#if np.subtitle}<p class="np-sub dim">{np.subtitle}</p>{/if}
+            </div>
+            {#if np.duration > 0}
+              <div class="np-bar">
+                {#if np.seekable}
+                  <input
+                    type="range"
+                    min="0"
+                    max={np.duration}
+                    step="1"
+                    value={seeking ?? np.position}
+                    oninput={(e) => (seeking = +(e.target as HTMLInputElement).value)}
+                    onchange={(e) => seekTo(+(e.target as HTMLInputElement).value)}
+                    aria-label="Seek"
+                  />
+                {:else}
+                  <span class="np-track"><span style="width: {(np.position / np.duration) * 100}%"></span></span>
+                {/if}
+                <span class="np-times dim"><span>{clock(seeking ?? np.position)}</span><span>{clock(np.duration)}</span></span>
+              </div>
+            {/if}
+          </section>
+        {/if}
         <div
           class="pad"
           role="application"
@@ -177,7 +293,7 @@
           onpointerup={pup}
           onpointercancel={() => (down = false)}
         >
-          <span class="dim">swipe · tap</span>
+          <span class="dim">swipe · tap · hold for menu</span>
         </div>
         <div class="row3">
           <button class="btn" onclick={() => send('back')}><Icon name="back" size="1.25rem" /> Back</button>
@@ -340,6 +456,97 @@
     font-size: 0.85rem;
     touch-action: none;
     user-select: none;
+  }
+  .search {
+    position: relative;
+    display: flex;
+    gap: 0.5rem;
+  }
+  .search input {
+    padding-left: 2.6rem;
+    font-size: 0.95rem;
+  }
+  .sicon {
+    position: absolute;
+    left: 0.95rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-dim);
+    display: flex;
+  }
+  .mic {
+    flex: none;
+    width: 3.2rem;
+    border-radius: 0.9rem;
+    background: var(--surface);
+    font-size: 1.2rem;
+  }
+  .mic.on {
+    background: var(--accent);
+  }
+  .np {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.4rem 0.9rem;
+    padding: 0.8rem;
+    border-radius: 1.25rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+  }
+  .np img {
+    width: 6.5rem;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 0.6rem;
+    background: var(--surface-raised);
+  }
+  .np-text {
+    min-width: 0;
+    align-self: center;
+  }
+  .np-text p {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .np-app {
+    font-size: 0.8rem;
+  }
+  .np-title {
+    font-weight: 700;
+  }
+  .np-sub {
+    font-size: 0.9rem;
+  }
+  .np-bar {
+    grid-column: 1 / -1;
+  }
+  .np-bar input[type='range'] {
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    accent-color: var(--text);
+  }
+  .np-track {
+    display: block;
+    height: 0.3rem;
+    border-radius: 999px;
+    background: var(--line);
+    overflow: hidden;
+    margin: 0.5rem 0;
+  }
+  .np-track span {
+    display: block;
+    height: 100%;
+    background: var(--text);
+  }
+  .np-times {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
   }
   .row3 {
     display: grid;

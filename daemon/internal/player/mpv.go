@@ -25,6 +25,7 @@ var osdScript []byte
 type Request struct {
 	URL        string
 	Title      string
+	Artwork    string // shown on the phone remote's now-playing card
 	Start      float64 // seconds
 	OnProgress func(pos, dur float64, paused bool)
 	OnStop     func(pos, dur float64)
@@ -69,6 +70,7 @@ type Player struct {
 	cmd  *exec.Cmd
 	sock string
 	gen  int
+	req  Request // what's playing
 	// The last start, so a double press (or impatient clicks while mpv opens) doesn't restart it.
 	lastURL   string
 	lastStart time.Time
@@ -132,7 +134,7 @@ func (p *Player) Play(req Request) error {
 	}
 	args = append(args, "--", req.URL)
 	cmd := exec.Command("mpv", args...)
-	p.cmd, p.sock = cmd, sock
+	p.cmd, p.sock, p.req = cmd, sock, req
 	p.mu.Unlock()
 
 	if p.Before != nil {
@@ -238,6 +240,36 @@ func (p *Player) Command(args ...any) error {
 	}
 	_, err := p.call(sock, args...)
 	return err
+}
+
+// NowPlaying is what the player is showing, read live from mpv.
+type NowPlaying struct {
+	Title    string  `json:"title"`
+	Artwork  string  `json:"artwork,omitempty"`
+	Position float64 `json:"position"`
+	Duration float64 `json:"duration"`
+	Paused   bool    `json:"paused"`
+}
+
+// Now reports what's playing, or false when nothing is.
+func (p *Player) Now() (NowPlaying, bool) {
+	p.mu.Lock()
+	cmd, sock, req := p.cmd, p.sock, p.req
+	p.mu.Unlock()
+	if cmd == nil {
+		return NowPlaying{}, false
+	}
+	n := NowPlaying{Title: req.Title, Artwork: req.Artwork}
+	if v, err := p.get(sock, "time-pos"); err == nil {
+		n.Position, _ = v.(float64)
+	}
+	if v, err := p.get(sock, "duration"); err == nil {
+		n.Duration, _ = v.(float64)
+	}
+	if v, err := p.get(sock, "pause"); err == nil {
+		n.Paused, _ = v.(bool)
+	}
+	return n, true
 }
 
 func (p *Player) Pause() error { return p.Command("set_property", "pause", true) }

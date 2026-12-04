@@ -35,10 +35,11 @@ type Store struct {
 	path    string
 	devices []Device
 	pending map[string]*pending
+	invites map[string]time.Time // QR-code invites (secret → expiry), single use
 }
 
 func Open(path string) *Store {
-	s := &Store{path: path, pending: map[string]*pending{}}
+	s := &Store{path: path, pending: map[string]*pending{}, invites: map[string]time.Time{}}
 	if b, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(b, &s.devices)
 	}
@@ -88,6 +89,44 @@ func (s *Store) Finish(id, code string) (string, error) {
 	}
 	delete(s.pending, id)
 	d := Device{ID: randHex(6), Name: p.name, Token: randHex(24), Paired: time.Now(), LastSeen: time.Now()}
+	s.devices = append(s.devices, d)
+	_ = config.WriteJSON(s.path, s.devices)
+	return d.Token, nil
+}
+
+// Invite makes a one-time secret for a QR code shown on the TV: scanning it pairs a phone
+// without typing a code (seeing the TV screen is the proof, as with the code). 5 minutes.
+func (s *Store) Invite() string {
+	inv := randHex(16)
+	s.mu.Lock()
+	for k, exp := range s.invites {
+		if time.Now().After(exp) {
+			delete(s.invites, k)
+		}
+	}
+	s.invites[inv] = time.Now().Add(5 * time.Minute)
+	s.mu.Unlock()
+	return inv
+}
+
+// Accept pairs a phone with an invite from Invite and returns its token.
+func (s *Store) Accept(invite, name string) (string, error) {
+	if len(name) > 40 {
+		name = name[:40]
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var found string
+	for k, exp := range s.invites {
+		if subtle.ConstantTimeCompare([]byte(k), []byte(invite)) == 1 && time.Now().Before(exp) {
+			found = k
+		}
+	}
+	if found == "" {
+		return "", fmt.Errorf("this code has expired: show a new one on the TV")
+	}
+	delete(s.invites, found)
+	d := Device{ID: randHex(6), Name: name, Token: randHex(24), Paired: time.Now(), LastSeen: time.Now()}
 	s.devices = append(s.devices, d)
 	_ = config.WriteJSON(s.path, s.devices)
 	return d.Token, nil

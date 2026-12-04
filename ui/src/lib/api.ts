@@ -90,6 +90,17 @@ export interface AppInfo {
   note?: string;
 }
 
+export interface NowPlaying {
+  title: string;
+  subtitle?: string;
+  app?: string;
+  artwork?: string;
+  position: number;
+  duration: number;
+  paused: boolean;
+  seekable: boolean;
+}
+
 export interface SoundOutput {
   id: string;
   name: string;
@@ -307,6 +318,12 @@ export const api = {
   installUpdate: () => post<UpdateStatus>('/api/update/install'),
   hello: () => get<{ tvName: string; paired: boolean; theme: string }>('/api/hello'),
   pairStart: (name: string) => post<{ id: string }>('/api/pair/start', { name }),
+  pairInvite: () => post<{ url: string }>('/api/pair/invite'),
+  pairAccept: (invite: string, name: string) =>
+    post('/api/pair/accept', { invite, name, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+  nowPlaying: () => get<NowPlaying | null>('/api/nowplaying'),
+  seek: (position: number) => post('/api/player/seek', { position }),
+  searchTV: (q: string) => post('/api/search/tv', { q }),
   pairFinish: (id: string, code: string) =>
     post('/api/pair/finish', { id, code, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
   jfHome: () => get<JfHome>('/api/jellyfin/home'),
