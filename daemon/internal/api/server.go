@@ -149,15 +149,16 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/profiles/switch", s.profileSwitch)
 	api.HandleFunc("POST /api/player/seek", s.playerSeek)
 	api.HandleFunc("POST /api/app/config", func(w http.ResponseWriter, r *http.Request) {
-		var req struct{ Host string }
+		var req struct{ Host, URL string }
 		if !readJSON(w, r, &req) {
 			return
 		}
-		zoom := 1.0 // sites that aren't apps: as they are
+		zoom, resume := 1.0, 0.0 // sites that aren't apps: as they are
 		if a, found := s.Catalog.ForHost(strings.TrimPrefix(strings.ToLower(req.Host), "www.")); found {
 			zoom = a.PageZoom()
+			resume = s.resumeAt(a.ID, req.URL)
 		}
-		writeJSON(w, map[string]float64{"zoom": zoom})
+		writeJSON(w, map[string]float64{"zoom": zoom, "resume": resume})
 	})
 	api.HandleFunc("POST /api/app/alive", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Host string }

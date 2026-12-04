@@ -24,6 +24,7 @@ export interface Settings {
   overscan: number;
   standby: { withTV: boolean; idleHours: number; deepMins: number };
   display: { mode: string; matchRate: boolean; hdr: boolean };
+  passthrough: boolean;
   region: string;
   reduceMotion: boolean;
   navSound: boolean;
@@ -145,6 +146,8 @@ export interface SoundStatus {
   outputs: SoundOutput[];
   volume: number;
   muted: boolean;
+  receiver?: string;
+  codecs: string[];
 }
 export interface DisplayMode {
   id: string;

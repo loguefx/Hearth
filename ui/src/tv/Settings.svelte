@@ -128,6 +128,8 @@
     ui.menu = { title, items: options.map((v) => ({ label: (v === cur ? '✓  ' : '') + label(v), run: () => run(v) })) };
   }
 
+  const codecName: Record<string, string> = { ac3: 'Dolby Digital', eac3: 'Dolby Digital Plus / Atmos', truehd: 'Dolby TrueHD / Atmos', dts: 'DTS', 'dts-hd': 'DTS-HD' };
+
   // --- display ---
   const accentNames: Record<string, string> = { '': 'Blue (default)', blue: 'Blue', violet: 'Violet', rose: 'Rose', amber: 'Amber', green: 'Green', teal: 'Teal' };
   function pickAccent() {
@@ -390,6 +392,14 @@
         {:else}
           <SettingRow navId="first-sound" label="Audio output" value={snd ? 'Not available' : '…'} detail="Sound goes to your TV or receiver over HDMI." />
         {/if}
+        <SettingRow
+          label="Surround sound passthrough"
+          detail={snd?.codecs?.length
+            ? `Dolby and DTS go to ${snd.receiver || 'your TV or receiver'} untouched for it to decode (${snd.codecs.map((c) => codecName[c] ?? c).join(', ')}).`
+            : 'Dolby and DTS go untouched to a TV or receiver that decodes them. None is connected that lists them (over HDMI), so sound is decoded here.'}
+          toggle={s.passthrough}
+          onclick={() => set({ passthrough: !s.passthrough })}
+        />
         <SettingRow label="Volume buttons control" value={s.cec.volumeViaTV ? 'TV / receiver (CEC)' : 'This device'} detail="Which volume the remote's volume buttons change." onclick={() => setCEC({ volumeViaTV: !s.cec.volumeViaTV })} />
 
       {:else if current === 'bluetooth'}

@@ -562,6 +562,20 @@ func (s *Server) continueRemove(w http.ResponseWriter, r *http.Request) {
 }
 
 // watchReport receives progress from the Companion extension running inside web apps.
+// resumeAt: where this profile stopped in the video at url (a website's), for the
+// companion to continue there when the site itself starts from the beginning. 0 = start.
+func (s *Server) resumeAt(appID, url string) float64 {
+	if url == "" {
+		return 0
+	}
+	for _, e := range s.Watch.List() {
+		if e.AppID == appID && e.URL == url && e.Exact && !e.Live && !e.Finished() && e.Position > 30 {
+			return e.Position
+		}
+	}
+	return 0
+}
+
 func (s *Server) watchReport(w http.ResponseWriter, r *http.Request) {
 	var rep struct {
 		Host, Title, Subtitle, URL, ShowURL, Artwork, Key string

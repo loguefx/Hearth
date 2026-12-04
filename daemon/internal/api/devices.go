@@ -30,6 +30,10 @@ func (s *Server) sound(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	st.Receiver, st.Codecs = audio.Receiver()
+	if st.Codecs == nil {
+		st.Codecs = []string{}
+	}
 	writeJSON(w, st)
 }
 

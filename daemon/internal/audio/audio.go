@@ -28,6 +28,9 @@ type Status struct {
 	Outputs   []Output `json:"outputs"`
 	Volume    int      `json:"volume"` // 0-100
 	Muted     bool     `json:"muted"`
+	// The HDMI TV or receiver and the surround formats it decodes (ac3, eac3, dts, …).
+	Receiver string   `json:"receiver,omitempty"`
+	Codecs   []string `json:"codecs"`
 }
 
 func run(ctx context.Context, name string, args ...string) ([]byte, error) {

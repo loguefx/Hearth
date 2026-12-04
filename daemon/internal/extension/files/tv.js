@@ -17,10 +17,19 @@
   const nativeSeek = ['netflix.com'];
   const own = (h) => nativeSeek.some((d) => h === d || h.endsWith('.' + d));
 
-  // Page zoom for a TV: Hearth says how much (per app); the extension applies it.
-  try {
-    chrome.runtime.sendMessage({ type: 'tv-config' });
-  } catch (_) {}
+  // Page zoom for a TV: Hearth says how much (per app); the extension applies it. Hearth also
+  // says where you stopped in this video last time (Continue watching).
+  let resumeFor = '';
+  function config(zoom) {
+    const url = location.href;
+    resumeFor = url;
+    try {
+      chrome.runtime.sendMessage({ type: 'tv-config', url, zoom }, (cfg) => {
+        if (cfg?.resume > 0 && location.href === url) resume(cfg.resume, url);
+      });
+    } catch (_) {}
+  }
+  config(true);
 
   // ---------- playback ----------
 
@@ -60,6 +69,10 @@
     badge.classList.add('on');
     clearTimeout(badgeTimer);
     badgeTimer = setTimeout(() => badge.classList.remove('on'), 900);
+  }
+  function badgeHold(ms) {
+    clearTimeout(badgeTimer);
+    badgeTimer = setTimeout(() => badge.classList.remove('on'), ms);
   }
 
   let skip = 0, skipTimer;
@@ -117,6 +130,24 @@
     true,
   );
 
+  // Continue where you stopped, if the site starts the video from the beginning (sites that
+  // resume by themselves, like Netflix, are left to it).
+  function resume(at, url) {
+    if (own(host)) return;
+    const t0 = Date.now();
+    const timer = setInterval(() => {
+      if (location.href !== url || Date.now() - t0 > 30000) return clearInterval(timer);
+      const v = mainVideo();
+      if (!v || !isFinite(v.duration) || v.duration < at + 60) return;
+      clearInterval(timer);
+      if (v.currentTime > 5) return; // the site resumed by itself
+      v.currentTime = at;
+      const m = Math.floor(at / 60);
+      show(`Continuing from ${m >= 60 ? Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') : m}:${String(Math.floor(at % 60)).padStart(2, '0')}  ·  ◀ to go back`);
+      badgeHold(3500);
+    }, 500);
+  }
+
   // ---------- prompts: skip intro, next episode, still watching ----------
 
   const prompt = /^(skip( intro| recap| credits| ad)?|next episode|play next( episode)?|watch next|continue watching|keep watching|i'?m still (here|watching)|yes,? (continue|keep watching)|still watching\??)$/i;
@@ -171,6 +202,7 @@
     pending = true;
     setTimeout(() => {
       pending = false;
+      if (location.href !== resumeFor) config(false); // a site that changes page without loading one
       offerPrompts();
       answerConsent();
     }, 500);

@@ -20,11 +20,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   if (msg.type === 'tv-config') {
     // TV-sized pages: Chromium's own page zoom (like Ctrl +), as much as Hearth says.
-    post('/api/app/config', { host })
+    post('/api/app/config', { host, url: msg.url || '' })
       .then((r) => r.json())
-      .then((cfg) => cfg.zoom && sender.tab && chrome.tabs.setZoom(sender.tab.id, cfg.zoom))
-      .catch(() => {});
-    return;
+      .then((cfg) => {
+        if (msg.zoom !== false && cfg.zoom && sender.tab) chrome.tabs.setZoom(sender.tab.id, cfg.zoom);
+        reply(cfg);
+      })
+      .catch(() => reply({}));
+    return true; // answers later
   }
   const paths = { home: '/api/home', ready: '/api/app/ready', alive: '/api/app/alive' };
   post(paths[msg.type] || '/api/watch/report', { ...msg, host }).catch(() => {});
