@@ -11,6 +11,7 @@ export type View =
   | { name: 'settings'; section?: string }
   | { name: 'search'; q?: string }
   | { name: 'files'; path?: string }
+  | { name: 'livetv' }
   | { name: 'jellyfin' }
   | { name: 'jf-library'; id: string; title: string }
   | { name: 'jf-item'; id: string };
@@ -58,6 +59,8 @@ export const ui = $state({
   opening: null as AppInfo | null,
   /** The parent PIN pad: submit answers an error message, or nothing when it worked. */
   pin: null as { title: string; detail?: string; submit: (pin: string) => Promise<string | void>; cancel?: () => void } | null,
+  /** Bumped when recordings change. */
+  liveRev: 0,
   /** A kids profile's time is up (from hearthd). */
   timesUp: false,
   /** Spotify Connect: what plays (the Now playing screen), and the song it was hidden for. */
@@ -200,6 +203,7 @@ export function applyLook() {
 /** Open an app tile. Built-in apps open their own views. */
 export async function openApp(app: AppInfo) {
   if (app.id === 'local-files') return go({ name: 'files' });
+  if (app.id === 'live-tv') return go({ name: 'livetv' });
   if (app.id === 'jellyfin') {
     // Jellyfin is browsed natively; the first time, sign in right here.
     if (ui.state?.jellyfin.connected) return go({ name: 'jellyfin' });
@@ -335,6 +339,9 @@ export function connectEvents() {
       }
       case 'toast':
         toast(ev.data.title, ev.data.detail);
+        break;
+      case 'livetv':
+        ui.liveRev++;
         break;
       case 'timesup':
         ui.timesUp = true;

@@ -134,6 +134,46 @@ export interface NowPlaying {
   seekable: boolean;
 }
 
+export interface LiveChannel {
+  id: string;
+  number: string;
+  name: string;
+  logo?: string;
+  hd?: boolean;
+  source: string;
+}
+export interface LiveProgram {
+  id: string;
+  channelId: string;
+  title: string;
+  episode?: string;
+  summary?: string;
+  image?: string;
+  start: string;
+  end: string;
+  recording?: boolean;
+}
+export interface LiveGuide {
+  from: string;
+  hours: number;
+  channels: LiveChannel[];
+  programs: LiveProgram[];
+  errors: string[];
+}
+export interface LiveRecording {
+  id: string;
+  programId: string;
+  channelId: string;
+  channelName: string;
+  title: string;
+  episode?: string;
+  start: string;
+  end: string;
+  state: 'scheduled' | 'recording' | 'done' | 'failed';
+  where: string;
+  error?: string;
+}
+
 /** Spotify Connect: what's playing on the TV. */
 export interface SpotifyNow {
   active: boolean;
@@ -408,6 +448,12 @@ export const api = {
   togetherJoin: (groupId: string) => post('/api/together/join', { groupId }),
   togetherLeave: () => post('/api/together/leave'),
   spotify: () => get<SpotifyNow>('/api/spotify'),
+  liveGuide: (hours = 6) => get<LiveGuide>('/api/livetv?hours=' + hours),
+  livePlay: (id: string) => post('/api/livetv/play', { id }),
+  liveRecord: (id: string) => post('/api/livetv/record', { id }),
+  liveRecordings: () => get<LiveRecording[]>('/api/livetv/recordings'),
+  liveCancel: (id: string) => post('/api/livetv/cancel', { id }),
+  liveTuner: (address: string) => post<{ name: string }>('/api/livetv/tuner', { address }),
   peersMove: (to: string) => post('/api/peers/move', { to }),
   setupStop: () => post('/api/setup/stop'),
   standbyState: () => get<{ standby: boolean; deepSleep: boolean }>('/api/standby'),

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"hearth/internal/cast"
+	"hearth/internal/livetv"
 	"hearth/internal/peers"
 	"hearth/internal/profiles"
 	"hearth/internal/tmdb"
@@ -47,6 +48,7 @@ type Server struct {
 	Player   *player.Player
 	Watch    *watch.Store
 	Jellyfin *jellyfin.Client
+	LiveTV   *livetv.Manager
 	CEC      *cec.Manager
 	Pairs    *pair.Store
 	Updater  *update.Updater
@@ -67,6 +69,7 @@ type Server struct {
 	sp          spotifyState  // Spotify Connect: what plays
 	pl          privateListen // private listening on a phone
 	par         parental      // kids profiles: parent PIN unlock, time limits
+	lc          liveCache     // the guide last shown (for "record")
 	dlMu        sync.Mutex
 	downloading map[string]bool // Flathub apps being installed
 	sb          standby         // instant-on standby state
@@ -197,6 +200,12 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/system/slots", s.systemSlots)
 	api.HandleFunc("POST /api/sdk/{call}", s.sdkCall)
 	api.HandleFunc("GET /api/spotify", s.spotifyGet)
+	api.HandleFunc("GET /api/livetv", s.liveGuide)
+	api.HandleFunc("POST /api/livetv/play", s.livePlay)
+	api.HandleFunc("POST /api/livetv/record", s.liveRecord)
+	api.HandleFunc("GET /api/livetv/recordings", s.liveRecordings)
+	api.HandleFunc("POST /api/livetv/cancel", s.liveCancel)
+	api.HandleFunc("POST /api/livetv/tuner", s.liveTuner)
 	api.HandleFunc("GET /api/listen", s.listen)
 	api.HandleFunc("POST /api/listen/stop", s.listenStop)
 	api.HandleFunc("POST /api/spotify/event", s.spotifyEvent)

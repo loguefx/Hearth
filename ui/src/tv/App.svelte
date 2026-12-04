@@ -5,6 +5,7 @@
   import { goBack, ui } from '../lib/store.svelte';
   import AppPage from './AppPage.svelte';
   import Files from './Files.svelte';
+  import LiveTV from './LiveTV.svelte';
   import Jellyfin from './Jellyfin.svelte';
   import JfItem from './JfItem.svelte';
   import JfLibrary from './JfLibrary.svelte';
@@ -86,6 +87,8 @@
           <Search q={ui.view.q} />
         {:else if ui.view.name === 'files'}
           <Files path={ui.view.path} />
+        {:else if ui.view.name === 'livetv'}
+          <LiveTV />
         {:else if ui.view.name === 'jellyfin'}
           <Jellyfin />
         {:else if ui.view.name === 'jf-library'}

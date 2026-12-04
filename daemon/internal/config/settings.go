@@ -76,6 +76,7 @@ type Settings struct {
 	Hidden         []string `json:"hidden"`
 	Sources        []string `json:"sources"` // extra catalog URLs
 	MediaDirs      []string `json:"mediaDirs"`
+	Tuners         []string `json:"tuners"` // HDHomeRun addresses added by hand
 	HistoryEnabled bool     `json:"historyEnabled"`
 	HistoryOff     []string `json:"historyOff"` // app ids excluded from watch history
 	ShowLibraryRow bool     `json:"showLibraryRow"`

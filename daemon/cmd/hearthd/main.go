@@ -11,6 +11,7 @@ import (
 	"hearth/internal/audio"
 	"hearth/internal/cast"
 	"hearth/internal/display"
+	"hearth/internal/livetv"
 	"hearth/internal/peers"
 	"hearth/internal/profiles"
 	"hearth/internal/tmdb"
@@ -299,6 +300,24 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	go srv.Updater.Run(ctx)
 	go srv.RunJellyfinRemote(ctx)
 	go srv.RunKidsClock(ctx)
+
+	// Live TV: HDHomeRun tuners and Jellyfin's Live TV; tuner recordings are made here.
+	srv.LiveTV = &livetv.Manager{Log: log.With("component", "livetv"), Jellyfin: srv.Jellyfin,
+		Tuners: func() []string { return settings.Get().Tuners }}
+	srv.LiveTV.Rec = &livetv.Recorder{
+		Log: log.With("component", "recorder"), File: filepath.Join(dataDir, "recordings.json"),
+		Dir: func() string {
+			if d := settings.Get().MediaDirs; len(d) > 0 {
+				return d[0]
+			}
+			return dataDir
+		},
+		URL: func(ctx context.Context, ch string) (string, error) {
+			_, u, _, err := srv.LiveTV.Play(ctx, ch)
+			return u, err
+		},
+	}
+	go srv.LiveTV.Rec.Run(ctx)
 	srv.Jellyfin.MaxRating = func() string {
 		if p := profs.Current(); p.Kids {
 			return profiles.JellyfinRating(p.MaxAge)
