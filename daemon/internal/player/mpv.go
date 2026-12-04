@@ -62,6 +62,8 @@ type Player struct {
 	// Before is run just before mpv starts (e.g. switch sway workspace). After runs when it exits.
 	Before func()
 	After  func()
+	// OnHang is told when mpv stopped answering and was closed.
+	OnHang func()
 
 	mu   sync.Mutex
 	cmd  *exec.Cmd
@@ -150,11 +152,26 @@ func (p *Player) Play(req Request) error {
 	go func() {
 		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
+		misses := 0
 		for {
 			select {
 			case <-done:
 				return
 			case <-t.C:
+				// mpv answers on its control socket even while buffering; four missed
+				// answers in a row (20 s) means it's stuck: close it so the TV isn't frozen.
+				if _, err := p.get(sock, "mpv-version"); err != nil {
+					if misses++; misses >= 4 {
+						p.log.Warn("mpv stopped responding; closing it")
+						_ = cmd.Process.Kill()
+						if p.OnHang != nil {
+							p.OnHang()
+						}
+						return
+					}
+					continue
+				}
+				misses = 0
 				if v, err := p.get(sock, "time-pos"); err == nil {
 					pos = v.(float64)
 				}

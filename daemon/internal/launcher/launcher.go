@@ -8,12 +8,15 @@
 package launcher
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +37,11 @@ type Launcher struct {
 	extraFlags        []string
 	// Shown is called once a newly opened app's window is up and in front (sway mode).
 	Shown func(id string)
+	// BeforeLeave runs just before Home replaces an app on screen (pause its video).
+	BeforeLeave func(id string)
+	// Failed is called when the app on screen crashed or stopped responding and was
+	// closed; Hearth is back on Home. reason: "crashed" | "hung".
+	Failed func(id, reason string)
 
 	// ready receives "the page has drawn" from the companion extension while an app opens.
 	ready chan struct{}
@@ -45,8 +53,13 @@ type Launcher struct {
 }
 
 type proc struct {
-	cmd *exec.Cmd
-	url string
+	cmd      *exec.Cmd
+	url      string
+	category string
+	hosts    []string      // web hosts the app's pages are on (heartbeats are matched by host)
+	done     chan struct{} // closed when the process has exited
+	closing  bool          // Close asked it to stop (not a crash)
+	alive    time.Time     // last heartbeat from the companion extension
 }
 
 func New(log *slog.Logger, mode, dataDir, extDir string) *Launcher {
@@ -129,9 +142,11 @@ func (l *Launcher) Open(app catalog.App, url string) error {
 		return err
 	}
 	l.log.Info("opened", "app", app.ID, "url", url)
+	pr := &proc{cmd: cmd, url: url, category: app.Category, hosts: appHosts(app, url), done: make(chan struct{})}
 	l.mu.Lock()
-	l.running[app.ID] = &proc{cmd: cmd, url: url}
+	l.running[app.ID] = pr
 	l.mu.Unlock()
+	go l.watch(app.ID, pr)
 	l.touch(app.ID)
 	if l.Mode == "sway" {
 		// Hearth's "Opening…" splash stays up until the app has drawn its window, instead
@@ -245,7 +260,8 @@ func (l *Launcher) superviseShell(shellURL string) {
 	}
 }
 
-// Home shows the Hearth home screen. Apps keep running in the background.
+// Home shows the Hearth home screen. Apps keep running in the background, paused (music
+// apps keep playing), so going back to one is instant and picks up where you were.
 func (l *Launcher) Home() error {
 	if l.Mode != "sway" {
 		return nil
@@ -253,6 +269,14 @@ func (l *Launcher) Home() error {
 	l.mu.Lock()
 	l.seq++
 	l.mu.Unlock()
+	if fg := l.Foreground(); fg != "" && fg != "shell" && fg != "player" && l.BeforeLeave != nil {
+		l.mu.Lock()
+		p := l.running[fg]
+		l.mu.Unlock()
+		if p != nil && p.category != "music" {
+			l.BeforeLeave(fg)
+		}
+	}
 	return l.swaymsg("workspace shell")
 }
 
@@ -268,17 +292,112 @@ func (l *Launcher) Close(id string) {
 	p := l.running[id]
 	delete(l.running, id)
 	l.lru = remove(l.lru, id)
+	if p != nil {
+		p.closing = true
+	}
 	l.mu.Unlock()
 	if p != nil && p.cmd.Process != nil {
 		_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGTERM)
-		done := make(chan struct{})
-		go func() { _, _ = p.cmd.Process.Wait(); close(done) }()
 		select {
-		case <-done:
+		case <-p.done:
 		case <-time.After(3 * time.Second):
 			_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
 		}
 	}
+}
+
+// watch is the one waiter per app process. An app that exits by itself (a crash) is
+// forgotten, so opening it again starts it fresh instead of showing an empty screen; if
+// it was on screen, Hearth goes Home and says what happened.
+func (l *Launcher) watch(id string, p *proc) {
+	err := p.cmd.Wait()
+	close(p.done)
+	l.mu.Lock()
+	mine := l.running[id] == p
+	if mine {
+		delete(l.running, id)
+		l.lru = remove(l.lru, id)
+	}
+	unexpected := mine && !p.closing
+	l.mu.Unlock()
+	if !unexpected {
+		return
+	}
+	l.log.Warn("app exited unexpectedly", "app", id, "err", err)
+	if l.Mode == "sway" && l.Foreground() == id {
+		_ = l.Home()
+		if l.Failed != nil {
+			l.Failed(id, "crashed")
+		}
+	}
+}
+
+// Alive records a heartbeat from a page on host (the companion extension sends one every
+// few seconds from each app's page).
+func (l *Launcher) Alive(host string) {
+	host = strings.TrimPrefix(strings.ToLower(host), "www.")
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, p := range l.running {
+		for _, h := range p.hosts {
+			if host == h || strings.HasSuffix(host, "."+h) {
+				p.alive = time.Now()
+			}
+		}
+	}
+}
+
+// Watchdog closes the app on screen if its page stops responding (no heartbeat for
+// hangAfter) and goes back Home. Only apps that have sent heartbeats are watched.
+func (l *Launcher) Watchdog(ctx context.Context) {
+	const hangAfter = 30 * time.Second
+	if l.Mode != "sway" {
+		return
+	}
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	last := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		fg := l.Foreground()
+		l.mu.Lock()
+		p := l.running[fg]
+		if p != nil && fg != last && !p.alive.IsZero() {
+			p.alive = time.Now() // just came to the front: pages in the background tick slowly
+		}
+		hung := p != nil && !p.alive.IsZero() && time.Since(p.alive) > hangAfter
+		l.mu.Unlock()
+		last = fg
+		if hung {
+			l.log.Warn("app stopped responding; closing it", "app", fg)
+			l.Close(fg)
+			_ = l.Home()
+			if l.Failed != nil {
+				l.Failed(fg, "hung")
+			}
+		}
+	}
+}
+
+// appHosts: the web hosts an app lives on (catalog hosts plus its start URL's host).
+func appHosts(app catalog.App, u string) []string {
+	var out []string
+	for _, h := range append(append([]string{}, app.Hosts...), u, app.URL) {
+		if strings.Contains(h, "://") {
+			if pu, err := url.Parse(h); err == nil {
+				h = pu.Hostname()
+			}
+		}
+		h = strings.TrimPrefix(strings.ToLower(h), "www.")
+		if h != "" && !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // SignOut closes an app and deletes its browser profile: cookies, saved sign-ins, settings.

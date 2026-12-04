@@ -10,6 +10,7 @@
     onlongpress,
     small = false,
     first = false,
+    open = false,
   }: {
     app: AppInfo;
     status?: string;
@@ -19,6 +20,7 @@
     onlongpress?: () => void;
     small?: boolean;
     first?: boolean;
+    open?: boolean; // still running in the background: opening it is instant
   } = $props();
 </script>
 
@@ -35,10 +37,22 @@
 >
   <span class="wordmark">{app.name}</span>
   {#if status}<span class="status">{status}</span>{/if}
+  {#if open}<span class="open" title="Open — picks up where you left off"></span>{/if}
   <span class="label">{app.name}</span>
 </button>
 
 <style>
+  .open {
+    position: absolute;
+    top: 0.875rem;
+    right: 0.875rem;
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: 999px;
+    background: var(--ink);
+    opacity: 0.85;
+    box-shadow: 0 0 0 0.25rem color-mix(in srgb, var(--c) 60%, transparent);
+  }
   .tile {
     position: relative;
     flex: none;

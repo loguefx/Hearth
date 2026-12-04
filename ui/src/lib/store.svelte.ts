@@ -229,11 +229,13 @@ export function connectEvents() {
       case 'launched':
         // The app is in front now; drop the splash once it's out of sight.
         setTimeout(() => (ui.opening = null), 500);
+        loadState(); // which apps are open (the dot on their tiles)
         break;
       case 'home':
         ui.opening = null;
         goHome();
         loadContinue();
+        loadState();
         break;
       case 'notice':
         toast(ev.data.title, ev.data.detail || undefined, '▶');

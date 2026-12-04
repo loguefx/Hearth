@@ -110,6 +110,13 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/jellyfin/image", s.jfImage)
 	api.HandleFunc("GET /api/jellyfin/home", s.jfHome)
 	api.HandleFunc("GET /api/featured", s.featured)
+	api.HandleFunc("POST /api/app/alive", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Host string }
+		if readJSON(w, r, &req) {
+			s.Launcher.Alive(req.Host)
+			ok(w)
+		}
+	})
 	api.HandleFunc("POST /api/app/ready", func(w http.ResponseWriter, r *http.Request) {
 		s.Log.Info("app page ready")
 		s.Launcher.PageReady()

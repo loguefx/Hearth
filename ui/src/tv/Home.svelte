@@ -230,6 +230,7 @@
               app={a}
               first={i === 0}
               moving={moving === a.id}
+              open={ui.state?.running.includes(a.id) ?? false}
               onclick={() => (moving ? (moving = null) : openApp(a))}
               onlongpress={() => appMenu(a)}
             />

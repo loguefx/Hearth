@@ -157,6 +157,29 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 		Pairs: pair.Open(filepath.Join(dataDir, "devices.json")), Keyboard: kbd, ExtKey: extKey, ShellKey: shellKey,
 	}
 
+	// Leaving an app for Home pauses its video (Media Session pause key; music keeps going).
+	launch.BeforeLeave = func(string) {
+		if kbd != nil {
+			_ = kbd.Tap(input.KEY_PAUSE)
+			time.Sleep(150 * time.Millisecond) // let the page see it before its window hides
+		}
+	}
+	launch.Failed = func(id, reason string) {
+		name := id
+		if a, ok := cat.Get(id); ok {
+			name = a.Name
+		}
+		msg := map[string]string{"title": name + " closed unexpectedly", "detail": "Open it again to carry on."}
+		if reason == "hung" {
+			msg = map[string]string{"title": name + " stopped responding", "detail": "It was closed. Open it again to carry on."}
+		}
+		bus.Publish("notice", msg)
+	}
+	go launch.Watchdog(ctx)
+	play.OnHang = func() {
+		bus.Publish("notice", map[string]string{"title": "The player stopped responding", "detail": "It was closed. Press Play to try again."})
+	}
+
 	srv.CEC.OnAction = srv.Action
 	srv.CEC.OnStandby = func() {
 		if settings.Get().CEC.PauseOnTVOff {
@@ -195,16 +218,22 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	shellURL := "http://127.0.0.1:" + port + "/"
 	log.Info("Hearth running", "version", version, "mode", mode, "dev", dev, "tv", shellURL, "remote", "http://<this-ip>:"+port+"/remote", "data", dataDir)
 
-	// Screen mode first, so the interface starts at its final size.
-	srv.ApplyDisplay()
+	errc := make(chan error, 1)
+	go func() { errc <- httpSrv.Serve(ln) }()
+
+	// Screen mode first, so the interface starts at its final size, but never hold up
+	// startup for it: the shell starts when the mode is set or after 3 s, whichever is first.
+	displayed := make(chan struct{})
+	go func() { srv.ApplyDisplay(); close(displayed) }()
 	if shell {
+		select {
+		case <-displayed:
+		case <-time.After(3 * time.Second):
+		}
 		if err := launch.StartShell(shellURL); err != nil {
 			log.Error("could not start shell", "err", err)
 		}
 	}
-
-	errc := make(chan error, 1)
-	go func() { errc <- httpSrv.Serve(ln) }()
 	var restartExe string
 	select {
 	case <-ctx.Done():

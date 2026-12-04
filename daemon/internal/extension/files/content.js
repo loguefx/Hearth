@@ -31,6 +31,9 @@
     const ready = () => setTimeout(() => send({ type: 'ready' }), 350);
     if (document.readyState === 'complete') ready();
     else addEventListener('load', ready, { once: true });
+    // Heartbeat: if the page's main thread freezes, these stop and Hearth closes the app
+    // instead of leaving the TV stuck on a frozen picture.
+    setInterval(() => send({ type: 'alive' }), 5000);
   }
   const text = (sel) => document.querySelector(sel)?.textContent?.trim() || '';
 
