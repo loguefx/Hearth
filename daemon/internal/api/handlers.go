@@ -1036,6 +1036,13 @@ func (s *Server) Action(a string) {
 		_ = s.Launcher.Home()
 		s.Bus.Publish("home", nil)
 		return
+	case "power": // a remote's power button: rest (the next press wakes)
+		s.EnterStandby("remote")
+		return
+	case "search":
+		_ = s.Launcher.Home()
+		s.Bus.Publish("search", nil)
+		return
 	case "menu":
 		// During native playback the menu button opens the player's own menu
 		// (subtitles, audio, speed), like the settings button on a Chromecast remote.
@@ -1074,7 +1081,7 @@ func (s *Server) inputKey(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if _, known := input.Injected[req.Key]; !known && req.Key != "home" && req.Key != "menu" {
+	if _, known := input.Injected[req.Key]; !known && !slices.Contains([]string{"home", "menu", "power", "search"}, req.Key) {
 		jsonErr(w, http.StatusBadRequest, "unknown key")
 		return
 	}

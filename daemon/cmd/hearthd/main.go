@@ -59,7 +59,7 @@ func main() {
 		shell   = flag.Bool("shell", false, "launch the TV shell in a kiosk browser window (the device image sets this)")
 		lan     = flag.Bool("lan-shell", false, "with -dev: serve the TV interface to any device on the network, unpaired (testing only)")
 		event   = flag.String("event", "", "internal: forward a receiver's event to the running hearthd (spotify)")
-		ctl     = flag.String("ctl", "", "send an action to the running hearthd and exit: home | menu | back | playpause")
+		ctl     = flag.String("ctl", "", "send an action to the running hearthd and exit: home | menu | back | playpause | power | search")
 	)
 	flag.Parse()
 	if *lan && !*dev {
@@ -204,7 +204,8 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	}
 
 	srv = &api.Server{
-		Log: log, Version: version, Dev: dev, LANShell: lan, Port: port, UI: uiFS, Ctx: ctx,
+		DataDir: dataDir,
+		Log:     log, Version: version, Dev: dev, LANShell: lan, Port: port, UI: uiFS, Ctx: ctx,
 		Settings: settings, Catalog: cat, Bus: bus, Launcher: launch, Player: play, Watch: ws,
 		Jellyfin: jellyfin.New(settings, version), CEC: cec.New(log),
 		Pairs: pair.Open(filepath.Join(dataDir, "devices.json")), Keyboard: kbd, ExtKey: extKey, ShellKey: shellKey,
@@ -301,6 +302,9 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	go srv.RunJellyfinRemote(ctx)
 	go srv.RunKidsClock(ctx)
 	go srv.RunHomeAssistant(ctx)
+	if !dev {
+		go srv.RunIR(ctx)
+	}
 
 	// Live TV: HDHomeRun tuners and Jellyfin's Live TV; tuner recordings are made here.
 	srv.LiveTV = &livetv.Manager{Log: log.With("component", "livetv"), Jellyfin: srv.Jellyfin,

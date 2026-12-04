@@ -13,6 +13,7 @@
   import Overlays from './Overlays.svelte';
   import ProfilePicker from './ProfilePicker.svelte';
   import PinPad from './PinPad.svelte';
+  import IRLearn from './IRLearn.svelte';
   import TimesUp from './TimesUp.svelte';
   import Calibrate from './Calibrate.svelte';
   import MusicScreen from './MusicScreen.svelte';
@@ -101,6 +102,7 @@
   {/if}
   {#if ui.state?.profile.kids && ui.state.profile.allowed > 0 && ui.state.profile.usedToday >= ui.state.profile.allowed && !ui.picker}<TimesUp />{/if}
   {#if ui.picker && ui.state?.settings.setupDone}<ProfilePicker />{/if}
+  {#if ui.irLearn}<IRLearn ondone={() => (ui.irLearn = false)} />{/if}
   {#if ui.pin}<PinPad />{/if}
   <Overlays />
   {#if ui.calibrate}<Calibrate />{/if}

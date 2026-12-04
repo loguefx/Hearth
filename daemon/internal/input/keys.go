@@ -32,6 +32,7 @@ const (
 	KEY_MUTE         = 113
 	KEY_VOLUMEDOWN   = 114
 	KEY_VOLUMEUP     = 115
+	KEY_POWER        = 116
 	KEY_PAUSE        = 119
 	KEY_STOP         = 128
 	KEY_MENU         = 139

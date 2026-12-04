@@ -4,3 +4,5 @@ KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"
 SUBSYSTEM=="cec", GROUP="video", MODE="0660"
 # Pulse-Eight USB-CEC adapter: attach the kernel driver (gives PCs HDMI-CEC).
 SUBSYSTEM=="tty", ATTRS{idVendor}=="2548", ATTRS{idProduct}=="1002", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hearth-pulse8@%k.service"
+# Infrared receivers: understand every remote's protocol (Hearth learns the buttons).
+ACTION=="add", SUBSYSTEM=="rc", RUN+="/usr/bin/ir-keytable --sysdev %k --protocol all"

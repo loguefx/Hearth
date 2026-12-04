@@ -37,6 +37,7 @@ import (
 type Server struct {
 	Log      *slog.Logger
 	Version  string
+	DataDir  string // settings and app data
 	Dev      bool
 	LANShell bool // dev only: other PCs on the network get the TV interface too
 	Port     string
@@ -70,6 +71,7 @@ type Server struct {
 	pl          privateListen // private listening on a phone
 	par         parental      // kids profiles: parent PIN unlock, time limits
 	lc          liveCache     // the guide last shown (for "record")
+	irl         irLearn       // learning an IR remote
 	dlMu        sync.Mutex
 	downloading map[string]bool // Flathub apps being installed
 	sb          standby         // instant-on standby state
@@ -201,6 +203,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/sdk/{call}", s.sdkCall)
 	api.HandleFunc("GET /api/spotify", s.spotifyGet)
 	api.HandleFunc("POST /api/homeassistant", s.haSet)
+	api.HandleFunc("GET /api/ir", s.irState)
+	api.HandleFunc("POST /api/ir/learn", s.irLearnStart)
+	api.HandleFunc("POST /api/ir/stop", s.irLearnStop)
+	api.HandleFunc("POST /api/ir/save", s.irSave)
+	api.HandleFunc("POST /api/ir/test-scan", s.irTestScan)
 	api.HandleFunc("GET /api/livetv", s.liveGuide)
 	api.HandleFunc("POST /api/livetv/play", s.livePlay)
 	api.HandleFunc("POST /api/livetv/record", s.liveRecord)

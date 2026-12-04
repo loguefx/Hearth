@@ -59,6 +59,10 @@ export const ui = $state({
   opening: null as AppInfo | null,
   /** The parent PIN pad: submit answers an error message, or nothing when it worked. */
   pin: null as { title: string; detail?: string; submit: (pin: string) => Promise<string | void>; cancel?: () => void } | null,
+  /** The latest button code from an IR receiver while learning a remote. */
+  irScan: null as { code: string; at: number } | null,
+  /** The IR remote learning screen is open. */
+  irLearn: false,
   /** Bumped when recordings change. */
   liveRev: 0,
   /** A kids profile's time is up (from hearthd). */
@@ -282,8 +286,8 @@ export function connectEvents() {
         ui.opening = null;
         ui.menu = null;
         ui.prompt = null;
-        if (ui.view.name === 'search' && ui.textTarget) ui.textTarget(ev.data);
-        else go({ name: 'search', q: ev.data });
+        if (ui.view.name === 'search' && ui.textTarget) ui.textTarget(ev.data ?? '');
+        else go({ name: 'search', q: ev.data ?? '' }); // (a remote's Search button: empty)
         break;
       case 'notice':
         toast(ev.data.title, ev.data.detail || undefined, '▶');
@@ -339,6 +343,9 @@ export function connectEvents() {
       }
       case 'toast':
         toast(ev.data.title, ev.data.detail);
+        break;
+      case 'ir-scan':
+        ui.irScan = { code: ev.data, at: Date.now() };
         break;
       case 'livetv':
         ui.liveRev++;

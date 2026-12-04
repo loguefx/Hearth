@@ -1,8 +1,8 @@
 <script lang="ts">
-  // First-boot setup: four quick screens (network, name, time zone, apps).
-  import { api, type SystemInfo, type WifiStatus } from '../lib/api';
+  // First-boot setup: quick screens (network, a remote, name, time zone, apps).
+  import { api, type BtDevice, type BtStatus, type SystemInfo, type WifiStatus } from '../lib/api';
   import { focusInitial, onBack } from '../lib/nav';
-  import { attempt, loadCatalog, loadState, saveSettings, ui } from '../lib/store.svelte';
+  import { attempt, loadCatalog, loadState, saveSettings, toast, ui } from '../lib/store.svelte';
   import { pickZone, setZone, timeIn, usCanada, type TZInfo } from '../lib/timezone';
   import Icon from './Icon.svelte';
   import Keyboard from './Keyboard.svelte';
@@ -12,7 +12,7 @@
   // First a choice: set up from a phone (recommended) or with the remote.
   let mode = $state<'choose' | 'phone' | 'remote'>('choose');
 
-  const STEPS = 4;
+  const STEPS = 5;
   let step = $state(0);
   let sys = $state<SystemInfo | null>(null);
   let net = $state<WifiStatus | null>(null);
@@ -51,11 +51,46 @@
     }),
   );
 
+  // Step 1, a remote: Bluetooth remotes, air mice and controllers nearby, or an IR remote.
+  let bt = $state<BtStatus | null>(null);
+  let irReceivers = $state(0);
+  let pairing = $state('');
+  const remotes = $derived((bt?.devices ?? []).filter((d) => !d.paired && ['remote', 'keyboard', 'gamepad', 'other'].includes(d.kind) && d.name));
+  const paired = $derived((bt?.devices ?? []).filter((d) => d.paired && ['remote', 'keyboard', 'gamepad'].includes(d.kind)));
+  $effect(() => {
+    if (step !== 1 || mode !== 'remote') return;
+    let stop = false;
+    (async () => {
+      const [b, ir] = await Promise.all([api.bluetooth().catch(() => null), api.irState().catch(() => null)]);
+      irReceivers = ir?.receivers.length ?? 0;
+      if (!b?.available && !irReceivers) return next(); // nothing to pair with
+      bt = b;
+      if (b?.available) {
+        if (!b.powered) bt = await api.btAction('power', '', true).catch(() => b);
+        bt = await api.btAction('scan', '', false).catch(() => bt);
+      }
+      while (!stop) {
+        await new Promise((r) => setTimeout(r, 2000));
+        if (!stop && bt?.available) bt = await api.bluetooth().catch(() => bt);
+      }
+    })();
+    return () => (stop = true);
+  });
+  async function pairRemote(d: BtDevice) {
+    pairing = d.address;
+    const r = await attempt(api.btAction('pair', d.address, false), `Couldn't pair ${d.name}`);
+    pairing = '';
+    if (r) {
+      bt = r;
+      toast(`${d.name} is ready`, 'Try its arrows.', '✓');
+    }
+  }
+
   function next() {
     step++;
     typing = false;
     // The time zone follows the PC in dev mode: nothing to ask.
-    if (step === 2 && tz && !tz.canChange) step++;
+    if (step === 3 && tz && !tz.canChange) step++;
     setTimeout(() => focusInitial(), 30);
   }
 
@@ -121,6 +156,22 @@
       <p class="lead dim">Checking…</p>
     {/if}
   {:else if step === 1}
+    <h1>Pair a remote</h1>
+    <p class="lead dim">Have a Bluetooth remote, air mouse or game controller? Put it in pairing mode now. Or keep using this remote.</p>
+    <div class="remotes">
+      {#each paired as d (d.address)}
+        <p class="ok"><Icon name="check" size="1.5rem" /> {d.name}</p>
+      {/each}
+      {#each remotes as d (d.address)}
+        <button class="chip focusable" data-nav disabled={!!pairing} onclick={() => pairRemote(d)}>{pairing === d.address ? 'Pairing…' : d.name}</button>
+      {/each}
+      {#if bt?.available && !remotes.length}<p class="dim">Looking for remotes…</p>{/if}
+    </div>
+    <div class="chips" data-nav-row>
+      {#if irReceivers}<button class="chip focusable" data-nav onclick={() => (ui.irLearn = true)}>Set up an infrared remote</button>{/if}
+      <button class="chip focusable" data-nav data-nav-default onclick={next}>{paired.length ? 'Next' : 'Skip'}</button>
+    </div>
+  {:else if step === 2}
     <h1>Name this TV</h1>
     <p class="lead dim">Phones see this name when they cast or pair.</p>
     {#if typing}
@@ -134,7 +185,7 @@
         <button class="chip focusable" data-nav onclick={() => { typing = true; name = ''; setTimeout(() => focusInitial(), 30); }}>Type a name…</button>
       </div>
     {/if}
-  {:else if step === 2}
+  {:else if step === 3}
     <h1>What time is it?</h1>
     <p class="lead dim">Pick the time that matches your clock.</p>
     <div class="times">
@@ -169,6 +220,14 @@
 </div>
 
 <style>
+  .remotes {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 1rem;
+    min-height: 4rem;
+    margin: 1.5rem 0;
+  }
   .setup {
     position: absolute;
     inset: 0;

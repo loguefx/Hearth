@@ -10,6 +10,9 @@ disable_splash=1
 camera_auto_detect=0
 display_auto_detect=0
 dtparam=audio=on
+# An infrared receiver module (TSOP38238 and similar: 3.3 V, ground, data to GPIO 18) for
+# TV-box and universal remotes; Settings > Remotes learns the remote's buttons.
+dtoverlay=gpio-ir,gpio_pin=18
 
 [pi3]
 # Pi 3 has 1 GB shared memory: reserve enough contiguous memory for 1080p H.264 decode.

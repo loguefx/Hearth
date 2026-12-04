@@ -50,6 +50,7 @@
     if (current === 'display' && !disp) api.display().then((v) => (disp = v)).catch(() => {});
     if (current === 'updates' && !slots) api.slots().then((v) => (slots = v)).catch(() => {});
     if (current === 'bluetooth') api.bluetooth().then((v) => (bt = v)).catch(() => {});
+    if (current === 'remotes') api.irState().then((v) => (ir = v)).catch(() => {});
   });
 
   // Remote test (HDMI-CEC section): keys that reach this screen directly count too.
@@ -200,6 +201,8 @@
     if (!hook) return edit();
     ui.menu = { title: 'Home Assistant', items: [{ label: 'Change webhook', run: () => void setTimeout(edit, 0) }, { label: 'Remove webhook', danger: true, run: async () => { await attempt(api.homeAssistant('')); await loadState(); } }] };
   }
+
+  let ir = $state<{ receivers: { id: string; name: string }[]; learned: number } | null>(null);
 
   let deepSleep = $state(false);
   /** A pick-one menu for numeric settings (✓ on the current choice). */
@@ -590,7 +593,12 @@
         {#each devices as d}
           <SettingRow label={d.name} detail={'Paired phone · last used ' + new Date(d.lastSeen).toLocaleDateString()} value="Remove" onclick={async () => { await api.removeDevice(d.id); devices = await api.devices(); }} />
         {/each}
-        <SettingRow label="Bluetooth remotes and game controllers" value="Bluetooth" onclick={() => { current = 'bluetooth'; setTimeout(() => focusInitial('first-bluetooth'), 30); }} />
+        {#if ir?.receivers.length}
+          <SettingRow label={ir.learned ? 'Set up the infrared remote again' : 'Set up an infrared remote'} detail={`Receiver: ${ir.receivers[0].name}. Press each button when asked; any TV-box or universal remote works.` + (ir.learned ? ` ${ir.learned} buttons learned.` : '')} onclick={() => (ui.irLearn = true)} />
+        {:else}
+          <SettingRow label="Infrared remotes" detail="Plug in a USB infrared receiver (or, on a Raspberry Pi, wire one to GPIO 18) to set up any TV-box or universal remote here. USB dongles like FLIRC work by themselves, like a keyboard." />
+        {/if}
+        <SettingRow label="Bluetooth remotes, air mice and game controllers" detail="Home, Back, Menu, Search, volume and power buttons work everywhere; power puts the TV to sleep." value="Bluetooth" onclick={() => { current = 'bluetooth'; setTimeout(() => focusInitial('first-bluetooth'), 30); }} />
 
       {:else if current === 'media'}
         {#if ui.state.jellyfin.connected}
