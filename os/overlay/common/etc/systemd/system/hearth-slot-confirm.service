@@ -1,0 +1,14 @@
+# Confirms a freshly updated system slot once Hearth runs healthily on it (else reboots
+# back to the previous slot). See /usr/lib/hearth/slot.
+[Unit]
+Description=Hearth: confirm the system slot after a healthy start
+ConditionPathExists=/data/system/ab
+After=hearthd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hearth/slot-confirm
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=multi-user.target

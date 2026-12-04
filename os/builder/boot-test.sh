@@ -4,6 +4,8 @@
 set -euo pipefail
 IMG=$1; MODE=${2:-uefi}
 cp --sparse=always "$IMG" /tmp/test.img
+# A drive bigger than the image, like a real USB stick: first boot adds slot B and data.
+truncate -s "${DISK:-16G}" /tmp/test.img
 # Test copies only: send all system logs to the serial port (saved to /out/serial-*.log).
 if [ -w /dev/loop-control ]; then
   LOOP=$(losetup -fP --show /tmp/test.img); sleep 1
@@ -13,8 +15,13 @@ if [ -w /dev/loop-control ]; then
   [ -f /override/sway.conf ] && cp /override/sway.conf /mnt/t/etc/hearth/sway.conf
   # Any other changed OS files, laid out as in the image (e.g. /override/rootfs/etc/...).
   [ -d /override/rootfs ] && cp -a --no-preserve=ownership /override/rootfs/. /mnt/t/
-  sed -i 's|vt.global_cursor_default=0|vt.global_cursor_default=0 console=ttyS0,115200 ignore_loglevel systemd.journald.forward_to_console=1 systemd.log_target=console|' /mnt/t/boot/grub/grub.cfg
-  umount /mnt/t; losetup -d "$LOOP"
+  umount /mnt/t
+  # Serial console on the slot selector (on the ESP) and the old in-root config alike.
+  mkdir -p /mnt/e && mount "${LOOP}p2" /mnt/e
+  for f in /mnt/e/hearth/grub/grub.cfg /mnt/e/EFI/BOOT/grub.cfg; do
+    [ -f "$f" ] && sed -i 's|vt.global_cursor_default=0|vt.global_cursor_default=0 console=ttyS0,115200 ignore_loglevel systemd.journald.forward_to_console=1 systemd.log_target=console|g' "$f"
+  done
+  umount /mnt/e; losetup -d "$LOOP"
 fi
 FW=()
 [ "$MODE" = uefi ] && { cp /usr/share/OVMF/OVMF_VARS_4M.fd /tmp/vars.fd; FW=(-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file=/tmp/vars.fd); }

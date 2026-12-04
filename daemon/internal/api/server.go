@@ -164,6 +164,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/system", s.system)
 	api.HandleFunc("POST /api/system/power", s.power)
 	api.HandleFunc("GET /api/timezone", s.timezone)
+	api.HandleFunc("GET /api/system/slots", s.systemSlots)
 	api.HandleFunc("POST /api/timezone", s.setTimezone)
 	api.HandleFunc("GET /api/sound", s.sound)
 	api.HandleFunc("POST /api/sound", s.setSound)

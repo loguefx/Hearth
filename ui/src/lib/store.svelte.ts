@@ -56,6 +56,10 @@ export const ui = $state({
   played: 0,
   // The "Opening Netflix" splash shown while an app's window starts.
   opening: null as AppInfo | null,
+  /** Recent button presses and where they came from (Settings → HDMI-CEC remote test). */
+  inputs: [] as { action: string; from: string; at: number }[],
+  /** The "Fit to screen" calibration is showing. */
+  calibrate: false,
   /** "Who's watching?" is showing. */
   picker: false,
   /** Bumped when profiles change (names, colours, the one in use). */
@@ -165,6 +169,8 @@ export function applyLook() {
   const html = document.documentElement;
   html.dataset.theme = s.theme;
   html.dataset.accent = s.accent || '';
+  // Fit to screen: shrink everything for TVs that crop the edges (overscan).
+  html.style.setProperty('--overscan', String((s.overscan ?? 0) / 100));
   if (!s.artTint) html.style.removeProperty('--accent');
   html.dataset.motion = s.reduceMotion ? 'reduced' : 'full';
   setNavSound(s.navSound);
@@ -308,6 +314,9 @@ export function connectEvents() {
       }
       case 'toast':
         toast(ev.data.title, ev.data.detail);
+        break;
+      case 'input':
+        ui.inputs = [{ ...ev.data, at: Date.now() }, ...ui.inputs].slice(0, 6);
         break;
       case 'profiles':
         ui.profilesRev++;

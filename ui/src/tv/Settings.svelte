@@ -17,6 +17,7 @@
   let snd = $state<SoundStatus | null>(null);
   let disp = $state<DisplayStatus | null>(null);
   let bt = $state<BtStatus | null>(null);
+  let slots = $state<Awaited<ReturnType<typeof api.slots>> | null>(null);
 
   const sections = [
     { id: 'profiles', label: 'Profiles' },
@@ -44,7 +45,20 @@
     if (current === 'system' && !tz) api.timezone().then((v) => (tz = v));
     if (current === 'sound') api.sound().then((v) => (snd = v)).catch(() => {});
     if (current === 'display' && !disp) api.display().then((v) => (disp = v)).catch(() => {});
+    if (current === 'updates' && !slots) api.slots().then((v) => (slots = v)).catch(() => {});
     if (current === 'bluetooth') api.bluetooth().then((v) => (bt = v)).catch(() => {});
+  });
+
+  // Remote test (HDMI-CEC section): keys that reach this screen directly count too.
+  const actionNames: Record<string, string> = { up: '▲ Up', down: '▼ Down', left: '◀ Left', right: '▶ Right', ok: 'OK', back: 'Back', home: 'Home', menu: 'Menu', playpause: 'Play / pause', play: 'Play', pause: 'Pause', stop: 'Stop', rewind: 'Rewind', forward: 'Fast forward', volup: 'Volume +', voldown: 'Volume −', mute: 'Mute' };
+  const keyActions: Record<string, string> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'ok', Escape: 'back', BrowserBack: 'back', GoBack: 'back', MediaPlayPause: 'playpause', ContextMenu: 'menu' };
+  $effect(() => {
+    if (current !== 'cec') return;
+    const onKey = (e: KeyboardEvent) => {
+      ui.inputs = [{ action: keyActions[e.key] ?? e.key, from: 'Remote / keyboard', at: Date.now() }, ...ui.inputs].slice(0, 6);
+    };
+    addEventListener('keydown', onKey, true);
+    return () => removeEventListener('keydown', onKey, true);
   });
 
   // --- profiles (Hearth's own users; not app accounts) ---
@@ -313,6 +327,7 @@
 
       {:else if current === 'display'}
         <SettingRow navId="first-display" label="Theme" value={s.theme === 'dark' ? 'Dark' : 'Light'} onclick={() => set({ theme: s.theme === 'dark' ? 'light' : 'dark' })} />
+        <SettingRow label="Fit to screen" value={s.overscan ? `${s.overscan}% smaller` : 'Full size'} detail="If the edges of the picture are cut off on your TV. (Or turn on your TV's “Just scan” / “Screen fit” picture setting.)" onclick={() => (ui.calibrate = true)} />
         <SettingRow label="Accent colour" value={accentNames[s.accent || '']} detail="The colour of highlights, progress bars and buttons." onclick={pickAccent} />
         <SettingRow label="Match artwork" detail="Highlights take on the colours of what's on screen." toggle={s.artTint} onclick={() => set({ artTint: !s.artTint })} />
         <SettingRow label="Screensaver" value={s.screensaver ? `After ${s.screensaver} min` : 'Off'} detail="Artwork from your library and the time, when nothing has been pressed for a while. Protects OLED screens." onclick={pickSaver} />
@@ -382,6 +397,17 @@
         <p class="note dim">Phones on the same Wi-Fi see “{s.tvName}” in the YouTube app's cast button, in DLNA apps such as BubbleUPnP and Windows' “Cast to device”, in the Jellyfin app, and as an AirPlay speaker on Apple devices. You can also send links from the Hearth phone remote.</p>
 
       {:else if current === 'cec'}
+        <div class="rtest">
+          <p class="st-title">Test your remote</p>
+          <p class="dim st-detail">Press buttons on the TV's remote (or a controller): each one appears here as Hearth receives it.</p>
+          <div class="presses">
+            {#each ui.inputs as p (p.at)}
+              <span class="press"><b>{actionNames[p.action] ?? p.action}</b> <span class="dim">{p.from}</span></span>
+            {:else}
+              <span class="dim">Nothing yet</span>
+            {/each}
+          </div>
+        </div>
         <div class="status" class:ok={cec?.available}>
           <span class="dot"></span>
           <div>
@@ -478,7 +504,15 @@
         {#if upd && (!upd.canInstall || upd.error)}
           <p class="note dim">{upd.error ? 'Last attempt: ' + upd.error : ''} {upd.reason ?? ''}</p>
         {/if}
-        <SettingRow label="System updates" value={ui.state.mode === 'sway' ? 'Automatic' : 'Managed by your PC'} detail="The browser, drivers and security fixes update on their own, overnight." />
+        <SettingRow
+          label="System updates"
+          value={ui.state.mode !== 'sway' ? 'Managed by your PC' : slots?.ab ? 'Automatic · safe' : 'Automatic'}
+          detail={ui.state.mode !== 'sway'
+            ? undefined
+            : slots?.ab
+              ? `The browser, drivers and security fixes install overnight into a second copy of the system, which Hearth restarts into while nobody is watching. If it doesn't start properly, the previous copy comes back on its own. Running copy ${(slots.current ?? 'a').toUpperCase()}${slots.prepared ? ' · an update is ready' : ''}${slots.updated ? ' · last updated ' + new Date(slots.updated).toLocaleDateString() : ''}${slots['rolled-back'] ? ' · the last update was rolled back' : ''}.`
+              : 'The browser, drivers and security fixes update on their own, overnight.'}
+        />
 
       {:else if current === 'system'}
         <SettingRow
@@ -652,5 +686,32 @@
     font-size: 1.25rem;
     color: var(--text-dim);
     font-variant-numeric: tabular-nums;
+  }
+  .rtest {
+    padding: 1.25rem 1.5rem;
+    border-radius: var(--radius);
+    background: var(--surface);
+    margin-bottom: 1.5rem;
+  }
+  .presses {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 1rem;
+    min-height: 2.75rem;
+  }
+  .press {
+    padding: 0.5rem 1rem;
+    border-radius: 999px;
+    background: var(--surface-raised);
+    font-size: 1.125rem;
+  }
+  .press:first-child {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .press:first-child .dim {
+    color: inherit;
+    opacity: 0.75;
   }
 </style>

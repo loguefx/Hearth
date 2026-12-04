@@ -21,6 +21,7 @@ export interface Settings {
   screensaver: number; // minutes, 0 = off
   profilesAsk: boolean;
   tmdbSet: boolean;
+  overscan: number;
   region: string;
   reduceMotion: boolean;
   navSound: boolean;
@@ -339,6 +340,7 @@ export const api = {
   nowPlaying: () => get<NowPlaying | null>('/api/nowplaying'),
   seek: (position: number) => post('/api/player/seek', { position }),
   searchTV: (q: string) => post('/api/search/tv', { q }),
+  slots: () => get<{ ab: boolean; current?: string; prepared?: string; updated?: string; 'rolled-back'?: string }>('/api/system/slots'),
   searchKey: (key: string) => post('/api/search/key', { key }),
   searchOpen: (appId: string, title: string) => post('/api/search/open', { appId, title }),
   castAnswer: (id: string, allow: boolean) => post('/api/cast/answer', { id, allow }),

@@ -10,6 +10,7 @@
   import Home from './Home.svelte';
   import Overlays from './Overlays.svelte';
   import ProfilePicker from './ProfilePicker.svelte';
+  import Calibrate from './Calibrate.svelte';
   import Screensaver from './Screensaver.svelte';
   import Search from './Search.svelte';
   import Settings from './Settings.svelte';
@@ -64,6 +65,7 @@
   {/if}
   {#if ui.picker && ui.state?.settings.setupDone}<ProfilePicker />{/if}
   <Overlays />
+  {#if ui.calibrate}<Calibrate />{/if}
   <Screensaver />
 </main>
 

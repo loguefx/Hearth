@@ -58,6 +58,7 @@ type Settings struct {
 	TMDBKey        string   `json:"tmdbKey"`     // themoviedb.org key: Search finds films and shows on any service
 	TMDBSet        bool     `json:"tmdbSet"`     // (sent to the interface instead of the key)
 	Region         string   `json:"region"`      // country for "which service has it", e.g. "US"
+	Overscan       int      `json:"overscan"`    // % trimmed from each edge for TVs that crop the picture (0–6)
 	ReduceMotion   bool     `json:"reduceMotion"`
 	NavSound       bool     `json:"navSound"`
 	Installed      []string `json:"installed"` // app ids in Home order

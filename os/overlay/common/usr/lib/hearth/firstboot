@@ -1,11 +1,97 @@
-#!/bin/sh
-# Grow the root partition and filesystem to fill the USB stick / SD card.
-set -eu
+#!/bin/bash
+# First boot: lay out the drive for safe system updates.
+#
+#   [boot] [hearth-a: the system] [hearth-b: the next system] [hearth-data: your data]
+#
+# System updates are prepared in the slot that isn't running and tried once; if they don't
+# come up healthy, the next boot is the old slot again (see /usr/lib/hearth/slot).
+# Settings, profiles, sign-ins, Wi-Fi networks and Bluetooth pairings live on hearth-data,
+# shared by both slots.
+#
+# A drive too small for two slots (or a Raspberry Pi 3, whose firmware can't do a trial
+# boot) keeps one slot that fills the drive, and updates in place as before.
+set -euo pipefail
+log() { echo "hearth-firstboot: $*"; }
+
 SRC=$(findmnt -no SOURCE /)
 DEV=$(basename "$SRC")
 PART=$(cat "/sys/class/block/$DEV/partition")
 DISK=/dev/$(lsblk -no PKNAME "$SRC" | head -1)
-growpart "$DISK" "$PART" || true   # exits 1 when there's nothing to grow
-resize2fs "$SRC"
-mkdir -p /var/lib/hearth
+SECTOR=$(cat "/sys/class/block/$(basename "$DISK")/queue/logical_block_size")
+DISK_SECTORS=$(( $(cat "/sys/class/block/$(basename "$DISK")/size") * 512 / SECTOR ))
+# sysfs counts in 512-byte units; sfdisk in the drive's own sectors (512 or 4096).
+A_START=$(( $(cat "/sys/class/block/$DEV/start") * 512 / SECTOR ))
+A_SIZE=$(( $(cat "/sys/class/block/$DEV/size") * 512 / SECTOR ))
+A_END=$(( A_START + A_SIZE ))
+FREE=$(( DISK_SECTORS - A_END - 2048 ))
+GIB=$(( 1024 * 1024 * 1024 / SECTOR ))
+ROOT_LABEL=$(blkid -s LABEL -o value "$SRC" || true)
+
+pi=false; trial=true
+if [ -e /proc/device-tree/model ]; then
+  pi=true
+  grep -qaE 'Raspberry Pi (4|5|400|500)|Compute Module (4|5)' /proc/device-tree/model || trial=false
+fi
+
+single_slot() {
+  log "one system slot (${1})"
+  growpart "$DISK" "$PART" || true   # exits 1 when there's nothing to grow
+  resize2fs "$SRC"
+  if $pi && [ -d /boot/firmware/slot-a ]; then
+    # Without trial boots the kernel lives at the top of the boot partition, where
+    # Debian's in-place kernel updates put it.
+    cp -a /boot/firmware/slot-a/. /boot/firmware/
+    rm -rf /boot/firmware/slot-a /boot/firmware/tryboot.txt
+    sed -i '/^os_prefix=/d' /boot/firmware/config.txt
+  fi
+}
+
+if [ "$ROOT_LABEL" != hearth-a ] || ! $trial || [ "$FREE" -lt $(( A_SIZE + 2 * GIB )) ]; then
+  reason="drive too small for two"; $trial || reason="no trial boots on this model"
+  [ "$ROOT_LABEL" = hearth-a ] || reason="older image"
+  single_slot "$reason"
+  mkdir -p /var/lib/hearth
+  touch /var/lib/hearth/.firstboot-done
+  exit 0
+fi
+
+log "adding slot B and the data partition"
+if sfdisk -d "$DISK" | grep -q '^label: gpt'; then
+  # The image was written to a bigger drive: move GPT's backup header to the real end.
+  sfdisk -q --no-reread --relocate gpt-bak-std "$DISK"
+  printf 'size=%s, name="hearth-b"\nname="hearth-data"\n' "$A_SIZE" | sfdisk -q --append --no-reread "$DISK"
+else
+  printf 'size=%s, type=83\ntype=83\n' "$A_SIZE" | sfdisk -q --append --no-reread "$DISK"
+fi
+partx -a "$DISK" 2>/dev/null || partx -u "$DISK"
+udevadm settle
+B=$(lsblk -lnpo NAME,TYPE "$DISK" | awk '$2=="part"{print $1}' | sed -n "$((PART + 1))p")
+DATA=$(lsblk -lnpo NAME,TYPE "$DISK" | awk '$2=="part"{print $1}' | sed -n "$((PART + 2))p")
+[ -b "$B" ] && [ -b "$DATA" ] || { log "new partitions didn't appear"; single_slot "partitioning failed"; touch /var/lib/hearth/.firstboot-done; exit 0; }
+
+mkfs.ext4 -q -F -m 1 -L hearth-b -O ^orphan_file "$B"
+mkfs.ext4 -q -F -m 1 -L hearth-data -O ^orphan_file "$DATA"
+mkdir -p /data
+mount "$DATA" /data
+
+# Things that must survive switching slots move to the data partition.
+PERSIST="/var/lib/hearth /home/hearth /etc/NetworkManager/system-connections /var/lib/bluetooth"
+for d in $PERSIST; do
+  mkdir -p "$d" "/data$d"
+  cp -a "$d/." "/data$d/"
+  find "$d" -mindepth 1 -delete
+done
+mkdir -p /data/system
+{
+  echo "LABEL=hearth-data  /data  ext4  defaults,noatime,commit=60  0 2"
+  for d in $PERSIST; do echo "/data$d  $d  none  bind,x-systemd.requires-mounts-for=/data  0 0"; done
+} >> /etc/fstab
+for d in $PERSIST; do mount --bind "/data$d" "$d"; done
+
+# System updates now go through the slots instead of in place.
+systemctl disable --now apt-daily-upgrade.timer unattended-upgrades.service 2>/dev/null || true
+systemctl mask unattended-upgrades.service 2>/dev/null || true
+systemctl enable hearth-sysupdate.timer hearth-slot-confirm.service
+touch /data/system/ab
+log "safe updates on: slots A and B, data on $DATA"
 touch /var/lib/hearth/.firstboot-done

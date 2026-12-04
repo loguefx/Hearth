@@ -7,7 +7,7 @@ You flash a USB stick **once**. After that, every Hearth updates itself over the
 | Layer | What updates | How | Status |
 |---|---|---|---|
 | **App** | `hearthd` + the whole TV interface (it's embedded in the binary) | Signed binary swap + restart | **Built** |
-| **System** | Kernel, Chromium, drivers, firmware, security fixes | Debian (and Raspberry Pi) package updates, installed automatically; reboots at 04:00 only when a kernel update needs it | **Built into the images** |
+| **System** | Kernel, Chromium, drivers, firmware, security fixes | Debian (and Raspberry Pi) package updates, installed into the *other* system slot and tried once (A/B, below) | **Built into the images** |
 
 Most changes (new screens, fixes, new store apps, new service adapters) are app updates:
 ~8 MB download, about one second of downtime, no reboot.
@@ -75,7 +75,41 @@ The full path was tested end-to-end with a throwaway key: v0.1.0 found v0.2.0 on
 feed, verified it, installed it and restarted into it (≈0.3 s); after two simulated failed
 starts it rolled back to v0.1.0 on its own.
 
-## Later hardening (optional)
+## Safe system updates (A/B slots)
 
-Read-only A/B system partitions (whole-OS image swaps with rollback) can be added on top
-of this. For now, package updates keep things simpler and identical on every device.
+On first boot the drive is laid out as:
+
+```
+[boot] [hearth-a: system] [hearth-b: system] [hearth-data: settings, profiles, sign-ins,
+                                              Wi-Fi networks, Bluetooth pairings]
+```
+
+Every night (`hearth-sysupdate.timer`, ~03:15) `/usr/lib/hearth/slot auto`:
+
+1. checks Debian/Raspberry Pi for package updates (nothing to do → done);
+2. copies the running system into the other slot and runs the upgrade **there**; the
+   running system is never touched;
+3. once nothing is playing and no app is on screen (hearthd keeps `/run/user/1000/hearth/busy`
+   while busy), restarts into the updated slot **once** (GRUB `try` in
+   `/boot/efi/hearth/grubenv`; on Raspberry Pi 4/5 the firmware's `tryboot`);
+4. `hearth-slot-confirm.service` waits for Hearth to answer and stay up 90 s, then makes the
+   slot the default. If it doesn't (kernel panic: `panic=10`; Hearth not healthy within
+   5 minutes: reboot), the next boot is the old slot, untouched.
+
+Settings → Updates → System updates shows the running slot, a waiting update and the last
+update or rollback. `slot status|prepare [--force]|try|confirm` works by hand too.
+
+Slots are chosen by a small GRUB script on the ESP (`/hearth/grub/grub.cfg`, also
+`EFI/BOOT/grub.cfg`), shared by legacy BIOS and UEFI boots. On Raspberry Pi each slot's
+kernel, initramfs, device trees and overlays live in `slot-a/` / `slot-b/` on the boot
+partition (`os_prefix`).
+
+**Verified in the VM** (BIOS, UEFI and UEFI with Secure Boot enforced): first boot adds slot B
+and the data partition; a prepared update boots once and is confirmed; a deliberately
+broken update (corrupt initramfs) panics, the box comes back on the previous slot by
+itself and records the rollback. The Raspberry Pi `tryboot` path needs a real Pi 4/5 to test
+(QEMU doesn't emulate the Pi firmware).
+
+**One slot instead:** drives too small for two (less than about twice the system size plus
+2 GB) and Raspberry Pi 3 (no `tryboot`) keep a single slot that fills the drive, and get
+system updates in place through `unattended-upgrades`, as before.

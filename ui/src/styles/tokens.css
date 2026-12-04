@@ -78,7 +78,12 @@ body {
   font-feature-settings: 'cv11', 'ss01';
 }
 
+html.tv {
+  background: #000; /* what's outside a shrunk picture (Fit to screen) */
+}
 html.tv body {
+  /* Fit to screen: TVs that crop the edges get the whole interface a little smaller. */
+  transform: scale(calc(1 - 2 * var(--overscan, 0)));
   overflow: hidden;
   cursor: none;
   user-select: none;

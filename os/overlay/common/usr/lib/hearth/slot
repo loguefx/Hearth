@@ -1,0 +1,162 @@
+#!/bin/bash
+# Safe system updates with two system slots (A and B):
+#
+#   slot status            what's running, the default, whether an update is waiting
+#   slot prepare [--force] copy the running system to the other slot and update it there
+#                          (exits 10 when there's nothing to update)
+#   slot try               boot the prepared slot once (reboots now)
+#   slot confirm           make the running slot the default (after it proved healthy)
+#   slot auto              nightly: prepare, then try when nobody is watching
+#
+# The running system is never modified. A trial boot that fails (kernel panic, no healthy
+# Hearth within 5 minutes) reboots, and the firmware/bootloader is back on the old slot.
+set -euo pipefail
+log() { echo "hearth-slot: $*" >&2; }
+
+DATA=/data/system
+[ -f "$DATA/ab" ] || { [ "${1:-}" = status ] && { echo '{"ab":false}'; exit 0; }; log "safe updates aren't set up on this drive"; exit 3; }
+
+current() { sed -n 's/.*hearth\.slot=\([ab]\).*/\1/p' /proc/cmdline | head -1 | grep . || echo a; }
+other() { [ "$(current)" = a ] && echo b || echo a; }
+pi() { [ -d /boot/firmware/slot-a ]; }
+GRUBENV=/boot/efi/hearth/grubenv
+
+default_slot() {
+  if pi; then
+    sed -n 's|^os_prefix=slot-\([ab]\)/.*|\1|p' /boot/firmware/config.txt | head -1
+  else
+    grub-editenv "$GRUBENV" list | sed -n 's/^slot=//p' | grep . || echo a
+  fi
+}
+
+status() {
+  local prepared=""
+  [ -f "$DATA/prepared" ] && prepared=$(cat "$DATA/prepared")
+  printf '{"ab":true,"current":"%s","default":"%s","prepared":"%s"}\n' "$(current)" "$(default_slot)" "$prepared"
+}
+
+busy() {
+  # hearthd keeps this file while something is playing or an app is on screen.
+  [ -f /run/user/1000/hearth/busy ]
+}
+
+prepare() {
+  local force=${1:-}
+  local to dev mnt
+  to=$(other)
+  dev=$(readlink -f "/dev/disk/by-label/hearth-$to" 2>/dev/null || true)
+  [ -b "$dev" ] || { log "slot $to not found"; exit 4; }
+  log "checking for system updates"
+  apt-get -q update >/dev/null
+  if [ "$force" != --force ] && ! apt-get -s -o Debug::NoLocking=1 dist-upgrade | grep -q '^Inst '; then
+    log "system is up to date"
+    exit 10
+  fi
+  rm -f "$DATA/prepared"
+  mnt=/mnt/hearth-slot # not under /run: the update gets a /run of its own
+  mkdir -p "$mnt"
+  umount -R -l "$mnt" 2>/dev/null || true
+  log "copying the system to slot $to"
+  mkfs.ext4 -q -F -m 1 -L "hearth-$to" -O ^orphan_file "$dev"
+  mount "$dev" "$mnt"
+  trap 'umount -R "$mnt" 2>/dev/null || umount -R -l "$mnt" 2>/dev/null || true' EXIT
+  # -x: only the system itself; the data partition, /boot/efi and /proc etc. aren't copied.
+  rsync -aHAXx --numeric-ids / "$mnt/"
+  mkdir -p "$mnt/data" "$mnt/boot/efi"
+  sed -i "s|^LABEL=hearth-[ab] |LABEL=hearth-$to |" "$mnt/etc/fstab"
+  # rslave: unmounting these later must never reach the running system's own mounts
+  # (a shared /sys bind would take its cgroups down with it).
+  mount --rbind /dev "$mnt/dev" && mount --make-rslave "$mnt/dev"
+  mount -t proc proc "$mnt/proc"
+  mount --rbind /sys "$mnt/sys" && mount --make-rslave "$mnt/sys"
+  mount -t tmpfs tmpfs "$mnt/run"
+  mount --bind /data "$mnt/data"
+  # Package scripts mustn't start or restart services: they'd be the running system's.
+  printf '#!/bin/sh\nexit 101\n' > "$mnt/usr/sbin/policy-rc.d"; chmod +x "$mnt/usr/sbin/policy-rc.d"
+  if pi; then # the kernel files the Pi boots, so updates (or not) leave a complete set
+    cp -a "/boot/firmware/slot-$(current)/." "$mnt/boot/firmware/"
+  fi
+  log "updating slot $to"
+  chroot "$mnt" env DEBIAN_FRONTEND=noninteractive apt-get -q -y \
+    -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef dist-upgrade
+  chroot "$mnt" env DEBIAN_FRONTEND=noninteractive apt-get -q -y autoremove --purge
+  chroot "$mnt" apt-get clean
+  rm -f "$mnt/usr/sbin/policy-rc.d"
+  [ -e "$mnt/vmlinuz" ] && [ -e "$mnt/initrd.img" ] || pi || { log "slot $to has no kernel"; exit 5; }
+  if pi; then
+    # The Pi firmware loads each slot's kernel from its own folder on the boot partition.
+    local fw=/boot/firmware/slot-$to
+    rm -rf "$fw.new"; mkdir -p "$fw.new"
+    cp -a "$mnt"/boot/firmware/kernel8.img "$mnt"/boot/firmware/initramfs8 "$mnt"/boot/firmware/*.dtb "$fw.new/"
+    cp -a "$mnt/boot/firmware/overlays" "$fw.new/"
+    sed "s|root=[^ ]*|root=LABEL=hearth-$to|; s|hearth\.slot=[ab]|hearth.slot=$to|" /boot/firmware/slot-"$(current)"/cmdline.txt > "$fw.new/cmdline.txt"
+    rm -rf "$fw"; mv "$fw.new" "$fw"
+  fi
+  umount -R "$mnt"; trap - EXIT
+  echo "$to" > "$DATA/prepared"
+  log "slot $to is ready"
+  write_status
+}
+
+# A copy of the status hearthd can read (it can't read the boot partition itself).
+write_status() { status > "$DATA/status.json.tmp" && mv "$DATA/status.json.tmp" "$DATA/status.json"; }
+
+try() {
+  local to
+  [ -f "$DATA/prepared" ] || { log "nothing prepared"; exit 6; }
+  to=$(cat "$DATA/prepared")
+  log "trying slot $to once"
+  echo "$to" > "$DATA/trying"
+  if pi; then
+    sed "s|^os_prefix=.*|os_prefix=slot-$to/|" /boot/firmware/config.txt > /boot/firmware/tryboot.txt
+    sync
+    systemctl reboot "0 tryboot"
+  else
+    grub-editenv "$GRUBENV" set try="$to"
+    sync
+    systemctl reboot
+  fi
+}
+
+confirm() {
+  local cur
+  cur=$(current)
+  if [ "$cur" = "$(default_slot)" ]; then
+    # Normal boot. A prepared slot stays prepared; one we just came back from failed.
+    if [ -f "$DATA/trying" ]; then
+      log "slot $(cat "$DATA/trying") didn't come up healthy: back on $cur"
+      rm -f "$DATA/prepared" "$DATA/trying"
+      date -u +%FT%TZ > "$DATA/rolled-back"
+    fi
+    write_status
+    return 0
+  fi
+  log "slot $cur came up healthy: making it the default"
+  if pi; then
+    sed -i "s|^os_prefix=.*|os_prefix=slot-$cur/|" /boot/firmware/config.txt
+  else
+    grub-editenv "$GRUBENV" set slot="$cur"
+  fi
+  sync
+  rm -f "$DATA/prepared" "$DATA/trying" "$DATA/rolled-back"
+  date -u +%FT%TZ > "$DATA/updated"
+  write_status
+}
+
+case "${1:-status}" in
+  status) status ;;
+  prepare) prepare "${2:-}" ;;
+  try) try ;;
+  confirm) confirm ;;
+  auto)
+    if [ ! -f "$DATA/prepared" ]; then
+      rc=0; prepare || rc=$?
+      [ "$rc" = 10 ] && exit 0
+      [ "$rc" = 0 ] || exit "$rc"
+    fi
+    # Restart into it while nobody is watching (up to two hours from now).
+    for _ in $(seq 240); do busy || try; sleep 30; done
+    log "TV stayed busy; trying again tomorrow"
+    ;;
+  *) echo "usage: slot status|prepare [--force]|try|confirm|auto" >&2; exit 2 ;;
+esac

@@ -183,9 +183,29 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 		bus.Publish("notice", msg)
 	}
 	go launch.Watchdog(ctx)
+	// The nightly system update restarts the box only while this file is absent: nothing
+	// playing and no app on screen.
+	go func() {
+		busy := filepath.Join(runDir, "busy")
+		for {
+			if fg := launch.Foreground(); play.Playing() || (fg != "" && fg != "shell") {
+				_ = os.WriteFile(busy, nil, 0o644)
+			} else {
+				_ = os.Remove(busy)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(30 * time.Second):
+			}
+		}
+	}()
 	if !dev { // on a dev PC these are the developer's own controllers
 		started := time.Now()
-		go input.WatchGamepads(ctx, func(a, _ string) { srv.GamepadAction(a) }, func(name string) {
+		go input.WatchGamepads(ctx, func(a, name string) {
+			bus.Publish("input", map[string]string{"action": a, "from": name})
+			srv.GamepadAction(a)
+		}, func(name string) {
 			if time.Since(started) > 10*time.Second { // not for the ones already there at boot
 				bus.Publish("notice", map[string]string{"title": "Controller connected", "detail": name})
 			}
@@ -195,7 +215,10 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 		bus.Publish("notice", map[string]string{"title": "The player stopped responding", "detail": "It was closed. Press Play to try again."})
 	}
 
-	srv.CEC.OnAction = srv.Action
+	srv.CEC.OnAction = func(a string) {
+		bus.Publish("input", map[string]string{"action": a, "from": "TV remote (CEC)"})
+		srv.Action(a)
+	}
 	srv.CEC.OnStandby = func() {
 		if settings.Get().CEC.PauseOnTVOff {
 			_ = play.Pause()

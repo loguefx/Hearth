@@ -24,7 +24,7 @@ COMMON=(
   pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth bluez shairport-sync
   fonts-noto-core fonts-noto-color-emoji fonts-inter
   libgl1-mesa-dri mesa-va-drivers
-  unattended-upgrades cloud-guest-utils e2fsprogs zram-tools initramfs-tools
+  unattended-upgrades cloud-guest-utils e2fsprogs zram-tools initramfs-tools rsync
 )
 
 case $TARGET in
@@ -105,16 +105,21 @@ rm -f /var/lib/dbus/machine-id
 apt-get clean
 rm -rf /var/lib/apt/lists/* /tmp/setup.sh
 SETUP
+# /proc and /sys inside: package hooks need them (raspi-firmware only recognises a chroot
+# when /proc is there, and otherwise insists on a mounted boot partition).
+mount -t proc proc "$ROOT/proc"; mount -t sysfs sys "$ROOT/sys"
 chroot "$ROOT" /bin/bash /tmp/setup.sh
+umount "$ROOT/proc" "$ROOT/sys"
 touch "$WORK/.rootfs-ok"
 fi
 
 log "Creating disk image"
 ROOT_USED_MB=$(du -sm --exclude=./proc --exclude=./sys "$ROOT" | cut -f1)
 echo "rootfs uses ${ROOT_USED_MB} MB"
-# Generous margin for filesystem overhead and first-boot writes; the partition grows to
-# fill the stick/card on first boot, and empty space compresses to nothing in the .xz.
-ROOT_MB=$(( ROOT_USED_MB * 130 / 100 + 800 ))
+# System slot A. Room for years of updates: slot B (made on first boot) is the same size,
+# and empty space compresses to nothing in the .xz. Drives too small for two slots grow
+# slot A to fill them instead (see /usr/lib/hearth/firstboot).
+ROOT_MB=$(( ROOT_USED_MB * 150 / 100 + 1500 ))
 if [ "$TARGET" = x86_64 ]; then
   BOOT_MB=256; SIZE_MB=$(( 2 + BOOT_MB + ROOT_MB ))
   truncate -s ${SIZE_MB}M "$IMG"
@@ -122,7 +127,7 @@ if [ "$TARGET" = x86_64 ]; then
 label: gpt
 size=1MiB, type=21686148-6449-6E6F-744E-656564454649, name="bios"
 size=${BOOT_MB}MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="esp"
-type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name="hearth-root"
+type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name="hearth-a"
 PT
 else
   BOOT_MB=512; SIZE_MB=$(( 4 + BOOT_MB + ROOT_MB ))
@@ -139,7 +144,7 @@ trap 'umount -R /mnt/hearth 2>/dev/null || true; losetup -d "$LOOP" 2>/dev/null 
 partprobe "$LOOP" 2>/dev/null || true; sleep 1
 if [ "$TARGET" = x86_64 ]; then BOOTP=${LOOP}p2; ROOTP=${LOOP}p3; else BOOTP=${LOOP}p1; ROOTP=${LOOP}p2; fi
 mkfs.vfat -F 32 -n HEARTHBOOT "$BOOTP" >/dev/null
-mkfs.ext4 -q -m 1 -L hearth-root -O ^orphan_file "$ROOTP"
+mkfs.ext4 -q -m 1 -L hearth-a -O ^orphan_file "$ROOTP"
 ROOT_UUID=$(blkid -s UUID -o value "$ROOTP")
 BOOT_UUID=$(blkid -s UUID -o value "$BOOTP")
 
@@ -157,29 +162,77 @@ if [ "$TARGET" = x86_64 ]; then
   mkdir -p /mnt/hearth/boot/efi
   mount "$BOOTP" /mnt/hearth/boot/efi
   cat > /mnt/hearth/etc/fstab <<FSTAB
-UUID=$ROOT_UUID  /          ext4  defaults,noatime,commit=60  0 1
+LABEL=hearth-a  /          ext4  defaults,noatime,commit=60  0 1
 UUID=$BOOT_UUID  /boot/efi  vfat  umask=0077                  0 2
 FSTAB
   for d in dev proc sys; do mount --rbind /$d /mnt/hearth/$d; done
   log "Installing bootloaders (legacy BIOS + UEFI with Secure Boot)"
-  chroot /mnt/hearth grub-install --target=i386-pc --recheck "$LOOP"
+  # Legacy BIOS GRUB keeps its files on the ESP, so BIOS and UEFI boots read the same slot
+  # selector (the system partitions come and go between slots).
+  chroot /mnt/hearth grub-install --target=i386-pc --recheck --boot-directory=/boot/efi/hearth "$LOOP"
   chroot /mnt/hearth grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --uefi-secure-boot --no-nvram
   chroot /mnt/hearth update-grub
   chroot /mnt/hearth update-initramfs -u -k all
+  log "Slot selector (system slots A/B)"
+  CMDLINE=$(sed -n 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"/\1/p' /mnt/hearth/etc/default/grub.d/hearth.cfg)
+  cat > /mnt/hearth/boot/efi/hearth/grub/grub.cfg <<GRUBCFG
+# Hearth: boots system slot A or B. /usr/lib/hearth/slot sets "slot" (the default) and
+# "try" (one boot of a freshly updated slot; cleared here before booting it, so a slot
+# that fails to come up is never booted twice).
+set timeout=0
+set timeout_style=hidden
+insmod part_gpt
+insmod ext2
+insmod fat
+insmod loadenv
+set esp=\$root
+load_env --file (\$esp)/hearth/grubenv slot try
+if [ -z "\$slot" ]; then set slot=a; fi
+set boot=\$slot
+if [ "\$try" = a -o "\$try" = b ]; then
+  set boot=\$try
+  set try=
+  save_env --file (\$esp)/hearth/grubenv try
+fi
+if ! search --no-floppy --set=sys --label hearth-\$boot; then
+  set boot=\$slot
+  search --no-floppy --set=sys --label hearth-\$boot
+fi
+if linux (\$sys)/vmlinuz root=LABEL=hearth-\$boot ro $CMDLINE panic=10 hearth.slot=\$boot; then
+  initrd (\$sys)/initrd.img
+  boot
+fi
+# The trial slot's kernel didn't even load: start the default slot.
+search --no-floppy --set=sys --label hearth-\$slot
+linux (\$sys)/vmlinuz root=LABEL=hearth-\$slot ro $CMDLINE panic=10 hearth.slot=\$slot
+initrd (\$sys)/initrd.img
+boot
+GRUBCFG
+  cp /mnt/hearth/boot/efi/hearth/grub/grub.cfg /mnt/hearth/boot/efi/EFI/BOOT/grub.cfg
+  chroot /mnt/hearth grub-editenv /boot/efi/hearth/grubenv create
+  chroot /mnt/hearth grub-editenv /boot/efi/hearth/grubenv set slot=a
 else
   PARTUUID=$(blkid -s PTUUID -o value "$LOOP")
   mkdir -p /mnt/hearth/boot/firmware
   mount "$BOOTP" /mnt/hearth/boot/firmware
   cp -r --no-preserve=ownership,mode "$ROOT/boot/firmware/." /mnt/hearth/boot/firmware/
-  echo "console=tty3 root=PARTUUID=$PARTUUID-02 rootfstype=ext4 fsck.repair=yes rootwait quiet loglevel=3 vt.global_cursor_default=0 logo.nologo cfg80211.ieee80211_regdom=US splash plymouth.ignore-serial-consoles" \
-    > /mnt/hearth/boot/firmware/cmdline.txt
+  # System slot A's kernel lives in slot-a/ (the firmware's os_prefix); a trial boot of
+  # slot B uses tryboot.txt pointing at slot-b/. See /usr/lib/hearth/slot.
+  FW=/mnt/hearth/boot/firmware
+  mkdir -p $FW/slot-a
+  mv $FW/kernel8.img $FW/initramfs8 $FW/*.dtb $FW/slot-a/
+  [ -d $FW/overlays ] && mv $FW/overlays $FW/slot-a/
+  echo "console=tty3 root=LABEL=hearth-a rootfstype=ext4 fsck.repair=yes rootwait quiet loglevel=3 vt.global_cursor_default=0 logo.nologo cfg80211.ieee80211_regdom=US splash plymouth.ignore-serial-consoles panic=10 hearth.slot=a" \
+    > $FW/slot-a/cmdline.txt
+  rm -f $FW/cmdline.txt
+  sed -i '0,/^arm_64bit=1/s//arm_64bit=1\n# The system slot to boot (A or B).\nos_prefix=slot-a\//' $FW/config.txt
   cat > /mnt/hearth/etc/fstab <<FSTAB
-PARTUUID=$PARTUUID-02  /              ext4  defaults,noatime,commit=60  0 1
+LABEL=hearth-a         /              ext4  defaults,noatime,commit=60  0 1
 PARTUUID=$PARTUUID-01  /boot/firmware vfat  defaults                    0 2
 FSTAB
   log "Boot partition contents"
   ls /mnt/hearth/boot/firmware | tr '\n' ' '; echo
-  for f in kernel8.img initramfs8 bcm2710-rpi-3-b.dtb bcm2710-rpi-3-b-plus.dtb bcm2711-rpi-4-b.dtb bcm2712-rpi-5-b.dtb start4.elf config.txt cmdline.txt; do
+  for f in slot-a/kernel8.img slot-a/initramfs8 slot-a/bcm2710-rpi-3-b.dtb slot-a/bcm2710-rpi-3-b-plus.dtb slot-a/bcm2711-rpi-4-b.dtb slot-a/bcm2712-rpi-5-b.dtb slot-a/cmdline.txt start4.elf config.txt; do
     [ -e "/mnt/hearth/boot/firmware/$f" ] && echo "  ok      $f" || echo "  MISSING $f"
   done
 fi

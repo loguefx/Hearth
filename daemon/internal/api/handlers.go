@@ -9,6 +9,7 @@ import (
 	"hearth/internal/tmdb"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -96,6 +97,7 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 			st.Accent = ""
 		}
 		st.Screensaver = max(0, min(st.Screensaver, 60))
+		st.Overscan = max(0, min(st.Overscan, 6))
 		if !slices.Contains([]string{"ask", "allow", "block"}, st.Casting.Guests) {
 			st.Casting.Guests = "ask"
 		}
@@ -1053,6 +1055,27 @@ func (s *Server) cecAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) system(w http.ResponseWriter, r *http.Request) { writeJSON(w, sysinfo.Get()) }
+
+// systemSlots: safe system updates (two system slots, /usr/lib/hearth/slot on the device).
+func (s *Server) systemSlots(w http.ResponseWriter, r *http.Request) {
+	out := map[string]any{"ab": false}
+	if b, err := os.ReadFile("/data/system/status.json"); err == nil {
+		_ = json.Unmarshal(b, &out)
+	} else if _, err := os.Stat("/data/system/ab"); err == nil {
+		out["ab"] = true
+	}
+	if cmd, err := os.ReadFile("/proc/cmdline"); err == nil {
+		if m := regexp.MustCompile(`hearth\.slot=([ab])`).FindSubmatch(cmd); m != nil {
+			out["current"] = string(m[1])
+		}
+	}
+	for _, f := range []string{"updated", "rolled-back"} {
+		if b, err := os.ReadFile("/data/system/" + f); err == nil {
+			out[f] = strings.TrimSpace(string(b))
+		}
+	}
+	writeJSON(w, out)
+}
 
 func (s *Server) timezone(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"zone": clock.Zone(), "zones": clock.Zones(), "canChange": !s.Dev})

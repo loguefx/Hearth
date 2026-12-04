@@ -1,0 +1,13 @@
+# Nightly system update into the other slot, then a trial restart while nobody is watching.
+[Unit]
+Description=Hearth: system update (safe, two slots)
+ConditionPathExists=/data/system/ab
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hearth/slot auto
+TimeoutStartSec=4h
+Nice=10
+IOSchedulingClass=idle

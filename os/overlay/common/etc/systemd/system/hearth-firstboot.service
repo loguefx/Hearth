@@ -1,5 +1,5 @@
 [Unit]
-Description=Hearth first boot (grow storage to fill the drive)
+Description=Hearth first boot (lay out the drive: system slots A/B and data)
 ConditionPathExists=!/var/lib/hearth/.firstboot-done
 After=local-fs.target
 Before=hearthd.service

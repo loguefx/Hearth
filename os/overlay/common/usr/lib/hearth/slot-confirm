@@ -1,0 +1,26 @@
+#!/bin/bash
+# At every boot: if this is a trial of a freshly updated slot, wait for Hearth to come up
+# healthy (answering, and still running 90 s later) and make the slot the default. If it
+# doesn't within 5 minutes, reboot: the trial was one-time, so the old slot starts again.
+set -u
+STATUS=$(/usr/lib/hearth/slot status) || exit 0
+cur=$(echo "$STATUS" | sed -n 's/.*"current":"\([ab]\)".*/\1/p')
+def=$(echo "$STATUS" | sed -n 's/.*"default":"\([ab]\)".*/\1/p')
+if [ -z "$cur" ] || [ "$cur" = "$def" ]; then
+  exec /usr/lib/hearth/slot confirm
+fi
+echo "hearth-slot: trial boot of slot $cur, checking health"
+up=""
+for i in $(seq 100); do
+  if curl -sf -m 3 http://127.0.0.1/api/hello >/dev/null && systemctl -q is-active hearthd.service; then
+    [ -z "$up" ] && up=$i
+    if [ $(( (i - up) * 3 )) -ge 90 ]; then
+      exec /usr/lib/hearth/slot confirm
+    fi
+  else
+    up=""
+  fi
+  sleep 3
+done
+echo "hearth-slot: slot $cur isn't healthy; going back"
+systemctl reboot
