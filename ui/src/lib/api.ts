@@ -76,6 +76,7 @@ export interface State {
   running: string[];
   profile: Profile;
   profileCount: number;
+  parentPIN: boolean;
 }
 
 /** A Hearth profile: a person in this home (not an app account). */
@@ -84,7 +85,18 @@ export interface Profile {
   name: string;
   color: string;
   jellyfinUser?: string;
+  /** Kids profile: only its apps, ratings up to maxAge, dailyMinutes a day (0 = no limit). */
+  kids: boolean;
+  /** Switching to it needs the parent PIN. */
+  locked: boolean;
+  apps?: string[];
+  maxAge?: number;
+  dailyMinutes?: number;
+  usedToday: number;
+  /** Minutes allowed today, with extra time given (0 = no limit). */
+  allowed: number;
 }
+export type ProfileRules = Pick<Profile, 'kids' | 'locked' | 'apps' | 'maxAge' | 'dailyMinutes'>;
 
 export interface AppInfo {
   id: string;
@@ -308,7 +320,12 @@ export interface JfItem {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+    /** The parent PIN is needed (a kids profile is in use). */
+    public pin = false,
+  ) {
     super(message);
   }
 }
@@ -321,7 +338,7 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, data.error || res.statusText);
+  if (!res.ok) throw new ApiError(res.status, data.error || res.statusText, !!data.pin);
   return data as T;
 }
 
@@ -398,11 +415,15 @@ export const api = {
   searchKey: (key: string) => post('/api/search/key', { key }),
   searchOpen: (appId: string, title: string) => post('/api/search/open', { appId, title }),
   castAnswer: (id: string, allow: boolean) => post('/api/cast/answer', { id, allow }),
-  profiles: () => get<{ current: string; profiles: Profile[]; colors: string[] }>('/api/profiles'),
+  profiles: () => get<{ current: string; profiles: Profile[]; colors: string[]; pin: boolean; unlocked: boolean }>('/api/profiles'),
   profileAdd: (name: string, color = '') => post<Profile>('/api/profiles', { name, color }),
   profileUpdate: (id: string, patch: { name?: string; color?: string }) => post('/api/profiles/update', { id, ...patch }),
   profileRemove: (id: string) => post('/api/profiles/remove', { id }),
-  profileSwitch: (id: string) => post('/api/profiles/switch', { id }),
+  profileSwitch: (id: string, pin = '') => post('/api/profiles/switch', { id, pin }),
+  profileRules: (id: string, rules: ProfileRules) => post('/api/profiles/rules', { id, rules }),
+  parentUnlock: (pin: string) => post('/api/parent/unlock', { pin }),
+  parentPIN: (pin: string, next: string) => post('/api/parent/pin', { pin, new: next }),
+  parentExtend: (minutes: number, pin: string) => post('/api/parent/extend', { minutes, pin }),
   pairFinish: (id: string, code: string) =>
     post('/api/pair/finish', { id, code, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
   jfHome: () => get<JfHome>('/api/jellyfin/home'),

@@ -21,6 +21,9 @@ type Client struct {
 	settings *config.Store
 	http     *http.Client
 	Version  string
+	// MaxRating, when it says one (a kids profile is watching), keeps lists of films and
+	// shows at or under that rating ("PG").
+	MaxRating func() string
 }
 
 func New(s *config.Store, version string) *Client {
@@ -182,6 +185,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
+	path = c.rated(method, path)
 	req, err := http.NewRequestWithContext(ctx, method, j.Server+path, rd)
 	if err != nil {
 		return err
@@ -406,4 +410,20 @@ func (c *Client) Cast(ctx context.Context, it Item, n int) []Person {
 	}
 	out := append(with, without...)
 	return out[:min(n, len(out))]
+}
+
+// rated adds the kids profile's rating limit to item lists (Jellyfin's MaxOfficialRating).
+func (c *Client) rated(method, path string) string {
+	if c.MaxRating == nil || method != "GET" || !strings.Contains(path, "/Items") {
+		return path
+	}
+	r := c.MaxRating()
+	if r == "" {
+		return path
+	}
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	return path + sep + "MaxOfficialRating=" + url.QueryEscape(r)
 }

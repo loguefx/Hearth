@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import qrcode from 'qrcode-generator';
-  import { api, type Profile, type BtDevice, type BtStatus, type DisplayStatus, type SoundOutput, type SoundStatus, type SystemInfo } from '../lib/api';
+  import { api, type Profile, type BtDevice, type BtStatus, type DisplayStatus, type SoundOutput, type SoundStatus, type SystemInfo, type ProfileRules } from '../lib/api';
   import { focusInitial } from '../lib/nav';
   import { connectJellyfin } from '../lib/jellyfin';
   import { pickZone, tzName, type TZInfo } from '../lib/timezone';
-  import { attempt, go, loadCatalog, loadContinue, loadState, saveSettings, toast, ui } from '../lib/store.svelte';
+  import { attempt, go, loadCatalog, loadContinue, loadState, saveSettings, toast, ui, askPIN, asParent, goBack } from '../lib/store.svelte';
   import SettingRow from './SettingRow.svelte';
   import Wifi from './Wifi.svelte';
 
@@ -90,6 +91,16 @@
     };
   }
 
+  // A kids profile with a parent PIN: Settings is for grown-ups.
+  $effect(() => {
+    if (ui.state?.profile.kids && ui.state.parentPIN)
+      untrack(() =>
+        api.profiles().then((r) => {
+          if (!r.unlocked) askPIN('Settings', 'Ask a grown-up for the parent PIN', (pin) => api.parentUnlock(pin), () => goBack());
+        }),
+      );
+  });
+
   // --- profiles (Hearth's own users; not app accounts) ---
   let people = $state<Profile[]>([]);
   let colors = $state<string[]>([]);
@@ -115,9 +126,64 @@
               };
             }, 0),
         },
+        { label: p.kids ? 'Kids profile: On' : 'Make it a kids profile', run: () => rules(p, p.kids ? { kids: false } : { kids: true, apps: (p.apps?.length ? p.apps : ui.apps.filter((a) => a.installed && (a.id === 'jellyfin' || a.category === 'media')).map((a) => a.id)), maxAge: p.maxAge || 9 }) },
+        ...(p.kids
+          ? [
+              { label: `Apps it can open (${p.apps?.length ?? 0})`, run: () => setTimeout(() => kidsApps(p), 0) },
+              { label: `Ratings: ${ageNames[p.maxAge ?? 0] ?? 'Any'}`, run: () => setTimeout(() => pick(`${p.name}: Jellyfin ratings`, [6, 9, 13, 16, 0], p.maxAge ?? 0, (v) => ageNames[v], (v) => rules(p, { maxAge: v })), 0) },
+              { label: `Watching time: ${minutesName(p.dailyMinutes ?? 0)}`, run: () => setTimeout(() => pick(`${p.name}: watching time a day`, [0, 30, 60, 90, 120, 180], p.dailyMinutes ?? 0, minutesName, (v) => rules(p, { dailyMinutes: v })), 0) },
+            ]
+          : [{ label: p.locked ? 'Locked with the parent PIN: On' : 'Lock with the parent PIN', run: () => (pinSet ? rules(p, { locked: !p.locked }) : toast('Set a parent PIN first', 'Settings → Profiles → Parent PIN.')) }]),
         ...(inUse || people.length < 2
           ? []
           : [{ label: 'Remove profile', danger: true, run: async () => { if (await attempt(api.profileRemove(p.id))) toast(`${p.name} removed`, 'Their Continue watching and app sign-ins are deleted.'); } }]),
+      ],
+    };
+  }
+
+  // Kids profiles and the parent PIN.
+  let pinSet = $state(false);
+  $effect(() => {
+    void ui.profilesRev;
+    if (current === 'profiles') api.profiles().then((r) => (pinSet = r.pin));
+  });
+  const ageNames: Record<number, string> = { 0: 'Any', 6: 'Little kids (G, TV-Y, TV-G)', 9: 'Kids (up to TV-Y7)', 13: 'Older kids (up to PG-13)', 16: 'Teens (up to TV-14)' };
+  const minutesName = (m: number) => (m === 0 ? 'No limit' : m < 60 ? `${m} minutes a day` : `${m / 60} hour${m === 60 ? '' : 's'} a day`.replace('1.5 hours', '1½ hours'));
+  async function rules(p: Profile, patch: Partial<ProfileRules>) {
+    const next: ProfileRules = { kids: p.kids, locked: p.locked, apps: p.apps ?? [], maxAge: p.maxAge ?? 0, dailyMinutes: p.dailyMinutes ?? 0, ...patch };
+    if (await asParent(() => api.profileRules(p.id, next), "Couldn't change the profile")) {
+      ui.profilesRev++;
+      await loadState();
+    }
+  }
+  function kidsApps(p: Profile) {
+    const on = new Set(p.apps ?? []);
+    ui.menu = {
+      title: `Apps ${p.name} can open`,
+      items: ui.apps.filter((a) => a.installed || a.id === 'jellyfin').map((a) => ({
+        label: (on.has(a.id) ? '✓  ' : '      ') + a.name,
+        run: async () => {
+          on.has(a.id) ? on.delete(a.id) : on.add(a.id);
+          await rules(p, { apps: [...on] });
+          const fresh = (await api.profiles()).profiles.find((x) => x.id === p.id);
+          if (fresh) setTimeout(() => kidsApps(fresh), 0);
+        },
+      })),
+    };
+  }
+  function parentPINMenu() {
+    const setNew = (old: string) =>
+      askPIN('New parent PIN', '4 to 8 digits', async (pin) => {
+        await api.parentPIN(old, pin);
+        ui.profilesRev++;
+        toast('Parent PIN set', 'Kids profiles now need it to change things or leave.', '🔒');
+      });
+    if (!pinSet) return setNew('');
+    ui.menu = {
+      title: 'Parent PIN',
+      items: [
+        { label: 'Change PIN', run: () => askPIN('Current parent PIN', undefined, async (old) => { await api.parentUnlock(old); setTimeout(() => setNew(old), 0); }) },
+        { label: 'Remove PIN', danger: true, run: () => askPIN('Current parent PIN', 'Kids profiles keep their apps, ratings and time, but anyone can change them.', async (old) => { await api.parentPIN(old, ''); ui.profilesRev++; toast('Parent PIN removed'); }) },
       ],
     };
   }
@@ -351,7 +417,7 @@
           <SettingRow
             navId={i === 0 ? 'first-profiles' : 'prof-' + p.id}
             label={p.name + (p.id === ui.state.profile.id ? ' (watching now)' : '')}
-            detail={p.jellyfinUser ? `Jellyfin: ${p.jellyfinUser}` : 'No Jellyfin sign-in linked'}
+            detail={(p.kids ? `Kids · ${p.apps?.length ?? 0} apps · ${ageNames[p.maxAge ?? 0]}${p.allowed ? ` · ${Math.max(0, p.allowed - p.usedToday)} min left today` : ''} · ` : p.locked && pinSet ? '🔒 Locked · ' : '') + (p.jellyfinUser ? `Jellyfin: ${p.jellyfinUser}` : 'No Jellyfin sign-in linked')}
             value={colorNames[p.color] ?? ''}
             onclick={() => profileMenu(p)}
           />
@@ -359,6 +425,7 @@
         {#if people.length < 8}
           <SettingRow label="Add profile" detail="Everyone in your home can have their own Continue watching and app sign-ins." onclick={() => editText('New profile', '', async (v) => { await attempt(api.profileAdd(v), "Couldn't add the profile"); })} />
         {/if}
+        <SettingRow label="Parent PIN" value={pinSet ? 'On' : 'Off'} detail="Kids profiles need it to leave their profile, change settings or add apps; locked profiles need it to switch to them." onclick={parentPINMenu} />
         <SettingRow label="Ask who's watching" detail="Show the profile picker when Hearth starts (with two or more profiles)." toggle={s.profilesAsk} onclick={() => set({ profilesAsk: !s.profilesAsk })} />
         <p class="note dim">Profiles are people in this home, not app accounts. Each profile signs in to Netflix, YouTube and the rest separately, and links its own Jellyfin account by signing in to Jellyfin while it's in use.</p>
 

@@ -14,7 +14,8 @@ import (
 )
 
 func (s *Server) profileList(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{"current": s.Profiles.Current().ID, "profiles": s.Profiles.List(), "colors": profiles.Colors})
+	writeJSON(w, map[string]any{"current": s.Profiles.Current().ID, "profiles": s.Profiles.List(), "colors": profiles.Colors,
+		"pin": s.Profiles.HasPIN(), "unlocked": s.Profiles.HasPIN() && s.unlocked()})
 }
 
 func (s *Server) profileAdd(w http.ResponseWriter, r *http.Request) {
@@ -68,9 +69,21 @@ func (s *Server) profileRemove(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) profileSwitch(w http.ResponseWriter, r *http.Request) {
-	var req idReq
+	var req struct{ ID, PIN string }
 	if !readJSON(w, r, &req) {
 		return
+	}
+	// A locked profile, or leaving a kids profile for one that isn't, needs the parent PIN.
+	next, found := s.Profiles.Get(req.ID)
+	if cur := s.Profiles.Current(); found && next.ID != cur.ID && (next.Locked || cur.Kids && !next.Kids) && !s.unlocked() {
+		if req.PIN == "" {
+			pinNeeded(w)
+			return
+		}
+		if good, msg := s.checkPIN(req.PIN); !good {
+			jsonErr(w, http.StatusForbidden, msg)
+			return
+		}
 	}
 	if err := s.SwitchProfile(req.ID); err != nil {
 		jsonErr(w, http.StatusBadRequest, err.Error())

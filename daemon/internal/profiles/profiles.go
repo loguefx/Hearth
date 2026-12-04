@@ -6,6 +6,8 @@ package profiles
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -31,6 +33,16 @@ type Profile struct {
 	Jellyfin config.Jellyfin `json:"jellyfin"`
 	// Last change to the name or colour (the newest wins between TVs in the house).
 	UpdatedAt time.Time `json:"updatedAt"`
+	Rules
+}
+
+// Rules: what a kids profile may do, and whether a profile is locked. Kept on this TV.
+type Rules struct {
+	Kids         bool     `json:"kids"`
+	Locked       bool     `json:"locked"`                 // switching to it needs the parent PIN
+	Apps         []string `json:"apps,omitempty"`         // kids: the apps it may open
+	MaxAge       int      `json:"maxAge,omitempty"`       // kids: Jellyfin ratings up to this age (0 = any)
+	DailyMinutes int      `json:"dailyMinutes,omitempty"` // kids: watching time a day (0 = no limit)
 }
 
 // Shared is a profile as the other TVs in the house see it (no sign-ins).
@@ -47,12 +59,20 @@ type Public struct {
 	Name         string `json:"name"`
 	Color        string `json:"color"`
 	JellyfinUser string `json:"jellyfinUser,omitempty"`
+	Rules
+	UsedToday int `json:"usedToday"` // minutes watched today
+	Allowed   int `json:"allowed"`   // minutes allowed today (with extra time given); 0 = no limit
 }
 
 type file struct {
 	Current  string               `json:"current"`
 	Profiles []Profile            `json:"profiles"`
 	Removed  map[string]time.Time `json:"removed,omitempty"` // removed profiles (synced)
+	// The household's parent PIN: "salt:sha256(salt+pin)" in hex; "" = none.
+	PIN string `json:"pin,omitempty"`
+	// Minutes watched and extra minutes given, per profile, per day ("2026-12-04").
+	Used  map[string]map[string]int `json:"used,omitempty"`
+	Extra map[string]map[string]int `json:"extra,omitempty"`
 }
 
 type Store struct {
@@ -109,8 +129,14 @@ func (s *Store) List() []Public {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]Public, 0, len(s.f.Profiles))
+	day := Today()
 	for _, p := range s.f.Profiles {
-		out = append(out, Public{p.ID, p.Name, p.Color, p.Jellyfin.UserName})
+		pub := Public{ID: p.ID, Name: p.Name, Color: p.Color, JellyfinUser: p.Jellyfin.UserName, Rules: p.Rules}
+		pub.UsedToday = s.f.Used[p.ID][day]
+		if p.Kids && p.DailyMinutes > 0 {
+			pub.Allowed = p.DailyMinutes + s.f.Extra[p.ID][day]
+		}
+		out = append(out, pub)
 	}
 	return out
 }
@@ -288,4 +314,160 @@ func (s *Store) Merge(shared []Shared, removed map[string]time.Time) bool {
 		s.save()
 	}
 	return changed
+}
+
+// ---------- kids profiles and the parent PIN ----------
+
+// Today is the date the daily limits count by (local time).
+var Today = func() string { return time.Now().Format("2006-01-02") }
+
+func hashPIN(salt, pin string) string {
+	h := sha256.Sum256([]byte(salt + pin))
+	return hex.EncodeToString(h[:])
+}
+
+// ValidPIN: four to eight digits.
+func ValidPIN(pin string) bool {
+	if len(pin) < 4 || len(pin) > 8 {
+		return false
+	}
+	for _, r := range pin {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// HasPIN reports whether a parent PIN is set.
+func (s *Store) HasPIN() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.f.PIN != ""
+}
+
+// CheckPIN: pin is the parent PIN.
+func (s *Store) CheckPIN(pin string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	salt, want, ok := strings.Cut(s.f.PIN, ":")
+	return ok && subtle.ConstantTimeCompare([]byte(hashPIN(salt, pin)), []byte(want)) == 1
+}
+
+// SetPIN sets the parent PIN ("" removes it, and with it the profile locks' effect).
+func (s *Store) SetPIN(pin string) error {
+	if pin != "" && !ValidPIN(pin) {
+		return errors.New("a PIN is 4 to 8 digits")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if pin == "" {
+		s.f.PIN = ""
+	} else {
+		b := make([]byte, 8)
+		_, _ = rand.Read(b)
+		salt := hex.EncodeToString(b)
+		s.f.PIN = salt + ":" + hashPIN(salt, pin)
+	}
+	s.save()
+	return nil
+}
+
+// SetRules changes a profile's kids settings and lock.
+func (s *Store) SetRules(id string, r Rules) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.find(id)
+	if i < 0 {
+		return errors.New("no such profile")
+	}
+	if r.Kids {
+		r.Locked = false // a kids profile is the one people leave, not the one that's locked
+	}
+	r.MaxAge = max(0, min(r.MaxAge, 18))
+	r.DailyMinutes = max(0, min(r.DailyMinutes, 24*60))
+	s.f.Profiles[i].Rules = r
+	s.save()
+	return nil
+}
+
+// AddMinute counts a minute of watching for id today and reports the minutes left today
+// (-1 = no limit).
+func (s *Store) AddMinute(id string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	day := Today()
+	if s.f.Used == nil {
+		s.f.Used = map[string]map[string]int{}
+	}
+	if s.f.Used[id] == nil || len(s.f.Used[id]) > 0 && s.f.Used[id][day] == 0 {
+		s.f.Used[id] = map[string]int{} // a new day: forget the old ones
+	}
+	s.f.Used[id][day]++
+	s.save()
+	return s.leftLocked(id, day)
+}
+
+// Left is the minutes id may still watch today (-1 = no limit).
+func (s *Store) Left(id string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.leftLocked(id, Today())
+}
+
+func (s *Store) leftLocked(id, day string) int {
+	i := s.find(id)
+	if i < 0 || !s.f.Profiles[i].Kids || s.f.Profiles[i].DailyMinutes == 0 {
+		return -1
+	}
+	return max(0, s.f.Profiles[i].DailyMinutes+s.f.Extra[id][day]-s.f.Used[id][day])
+}
+
+// Extend gives id more minutes today.
+func (s *Store) Extend(id string, minutes int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	day := Today()
+	if s.f.Extra == nil {
+		s.f.Extra = map[string]map[string]int{}
+	}
+	if s.f.Extra[id] == nil || s.f.Extra[id][day] == 0 {
+		s.f.Extra[id] = map[string]int{}
+	}
+	s.f.Extra[id][day] += minutes
+	s.save()
+}
+
+// RatingAge is the age a film or TV rating is meant for (US ratings, as Jellyfin's own
+// "MaxOfficialRating" orders them); ok is false for unknown or missing ratings.
+func RatingAge(r string) (age int, ok bool) {
+	r = strings.ToUpper(strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(r, "US-"), "us-")))
+	ages := map[string]int{
+		"G": 0, "TV-Y": 0, "TV-G": 0, "E": 0, "APPROVED": 0,
+		"TV-Y7": 7, "TV-Y7-FV": 7,
+		"PG": 10, "TV-PG": 10,
+		"PG-13": 13, "TV-14": 14,
+		"R": 17, "TV-MA": 17, "NC-17": 18, "X": 18, "XXX": 18,
+	}
+	age, ok = ages[r]
+	return age, ok
+}
+
+// JellyfinRating is the rating Jellyfin is asked to stay at or under for maxAge.
+func JellyfinRating(maxAge int) string {
+	switch {
+	case maxAge <= 0:
+		return ""
+	case maxAge < 7:
+		return "G"
+	case maxAge < 10:
+		return "TV-Y7"
+	case maxAge < 13:
+		return "PG"
+	case maxAge < 14:
+		return "PG-13"
+	case maxAge < 17:
+		return "TV-14"
+	}
+	return "R"
 }

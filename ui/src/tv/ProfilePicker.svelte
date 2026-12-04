@@ -1,18 +1,20 @@
 <script lang="ts">
   // "Who's watching?": Hearth's own profiles (people in this home, not app accounts).
-  import { api, type Profile } from '../lib/api';
+  import { api, ApiError, type Profile } from '../lib/api';
   import { focusInitial, onBack } from '../lib/nav';
-  import { attempt, goHome, loadContinue, loadState, toast, ui } from '../lib/store.svelte';
+  import { askPIN, attempt, goHome, loadContinue, loadState, toast, ui } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
 
   let list = $state<Profile[]>([]);
   let current = $state('');
+  let pinSet = $state(false);
 
   $effect(() => {
     void ui.profilesRev;
     api.profiles().then((r) => {
       list = r.profiles;
       current = r.current;
+      pinSet = r.pin;
       setTimeout(() => focusInitial('who-' + r.current), 30);
     });
   });
@@ -24,8 +26,22 @@
   );
 
   async function pick(p: Profile) {
-    if (p.id !== current && !(await attempt(api.profileSwitch(p.id), "Couldn't switch profile"))) return;
+    if (p.id !== current) {
+      try {
+        await api.profileSwitch(p.id);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.pin)) return toast("Couldn't switch profile", (e as Error).message);
+        return askPIN(`${p.name}'s profile`, 'Enter the parent PIN', async (pin) => {
+          await api.profileSwitch(p.id, pin);
+          switched(p);
+        });
+      }
+    }
+    switched(p);
+  }
+  async function switched(p: Profile) {
     ui.picker = false;
+    ui.timesUp = false;
     await loadState();
     loadContinue();
     goHome();
@@ -51,7 +67,8 @@
     {#each list as p (p.id)}
       <button class="person" data-nav data-nav-id={'who-' + p.id} onclick={() => pick(p)}>
         <span class="avatar" style="--c: {p.color}">{initial(p.name)}</span>
-        <span class="name">{p.name}</span>
+        <span class="name">{p.name}{#if p.locked && pinSet} 🔒{/if}</span>
+        {#if p.kids}<span class="kids">Kids</span>{/if}
       </button>
     {/each}
     {#if list.length < 8}
@@ -64,6 +81,15 @@
 </div>
 
 <style>
+  .kids {
+    margin-top: 0.25rem;
+    padding: 0.15rem 0.75rem;
+    border-radius: 999px;
+    background: #ffb547;
+    color: #1a1200;
+    font-size: 1rem;
+    font-weight: 700;
+  }
   .who {
     position: fixed;
     inset: 0;

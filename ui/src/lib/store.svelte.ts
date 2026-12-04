@@ -56,6 +56,10 @@ export const ui = $state({
   played: 0,
   // The "Opening Netflix" splash shown while an app's window starts.
   opening: null as AppInfo | null,
+  /** The parent PIN pad: submit answers an error message, or nothing when it worked. */
+  pin: null as { title: string; detail?: string; submit: (pin: string) => Promise<string | void>; cancel?: () => void } | null,
+  /** A kids profile's time is up (from hearthd). */
+  timesUp: false,
   /** Spotify Connect: what plays (the Now playing screen), and the song it was hidden for. */
   spotify: null as SpotifyNow | null,
   musicHidden: '',
@@ -125,6 +129,14 @@ export async function attempt<T>(p: Promise<T>, failTitle = 'Something went wron
   try {
     return await p;
   } catch (e) {
+    if (e instanceof ApiError && e.pin) {
+      // A kids profile is in use: a grown-up can unlock changes for 10 minutes.
+      askPIN('Parent PIN', 'Ask a grown-up to unlock this', async (pin) => {
+        await api.parentUnlock(pin);
+        toast('Unlocked for 10 minutes', 'Try that again.', '🔓');
+      });
+      return undefined;
+    }
     toast(failTitle, (e as Error).message, '!');
     return undefined;
   }
@@ -324,6 +336,9 @@ export function connectEvents() {
       case 'toast':
         toast(ev.data.title, ev.data.detail);
         break;
+      case 'timesup':
+        ui.timesUp = true;
+        break;
       case 'spotify':
         ui.spotify = ev.data;
         break;
@@ -351,6 +366,7 @@ export function connectEvents() {
         break;
       case 'profiles':
         ui.profilesRev++;
+        loadState(); // the current profile's minutes and rules
         break;
       case 'cast-ask':
         // Settings → Casting → Guests is "Ask": a device that isn't paired wants to play.
@@ -422,4 +438,39 @@ export async function moveMenu(title?: string) {
       },
     })),
   };
+}
+
+/** Ask for the parent PIN, then run fn with it; a wrong PIN (or fn's error) shows on the pad. */
+export function askPIN(title: string, detail: string | undefined, fn: (pin: string) => Promise<unknown>, cancel?: () => void) {
+  ui.pin = {
+    title,
+    detail,
+    cancel,
+    submit: async (pin) => {
+      try {
+        await fn(pin);
+      } catch (e) {
+        return (e as Error).message;
+      }
+    },
+  };
+}
+
+/** Run a change; if a kids profile is in use and it needs the parent PIN, ask for it first
+ *  (unlocking changes for 10 minutes) and then run it again. */
+export async function asParent<T>(run: () => Promise<T>, failTitle = 'Something went wrong'): Promise<T | undefined> {
+  try {
+    return await run();
+  } catch (e) {
+    if (!(e instanceof ApiError) || !e.pin) {
+      toast(failTitle, (e as Error).message);
+      return undefined;
+    }
+    return new Promise((resolve) =>
+      askPIN('Parent PIN', 'Ask a grown-up', async (pin) => {
+        await api.parentUnlock(pin);
+        resolve(await attempt(run(), failTitle));
+      }, () => resolve(undefined)),
+    );
+  }
 }

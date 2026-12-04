@@ -239,7 +239,7 @@
     <section class="row">
       <h2 class="row-title">Apps</h2>
       <div class="track" data-nav-row data-nav-track onfocusin={leaveContinue}>
-        {#if ui.installed.length === 0}
+        {#if ui.installed.length === 0 && !ui.state?.profile.kids}
           <button class="first focusable lift" data-nav data-nav-default data-nav-id="store-first" onclick={() => go({ name: 'store' })}>
             <Icon name="plus" size="2rem" /> Get your first apps
           </button>
@@ -254,10 +254,12 @@
               onlongpress={() => appMenu(a)}
             />
           {/each}
-          <button class="add focusable lift" data-nav data-nav-id="store-add" onclick={() => go({ name: 'store' })} aria-label="Get more apps">
-            <Icon name="plus" size="2.5rem" />
-            <span class="label">Store</span>
-          </button>
+          {#if !ui.state?.profile.kids}
+            <button class="add focusable lift" data-nav data-nav-id="store-add" onclick={() => go({ name: 'store' })} aria-label="Get more apps">
+              <Icon name="plus" size="2.5rem" />
+              <span class="label">Store</span>
+            </button>
+          {/if}
         {/if}
       </div>
     </section>

@@ -53,6 +53,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		"mpv":          player.Available(),
 		"remoteUrl":    s.remoteURL(),
 		"profile":      s.currentProfile(),
+		"parentPIN":    s.Profiles.HasPIN(),
 		"profileCount": len(s.Profiles.List()),
 		"running":      s.Launcher.Running(),
 	})
@@ -220,7 +221,11 @@ func (s *Server) catalogList(w http.ResponseWriter, r *http.Request) {
 	}
 	// Installed apps in the user's order, for the Home row.
 	var installed []appView
+	kid, isKid := s.kid()
 	for _, id := range st.Installed {
+		if isKid && !slices.Contains(kid.Apps, id) {
+			continue // a kids profile sees only its own apps
+		}
 		if a, ok := s.Catalog.Get(id); ok && !slices.Contains(st.Hidden, id) {
 			installed = append(installed, s.view(a, st))
 		}
@@ -331,6 +336,9 @@ func (s *Server) resolveApp(id string) (catalog.App, error) {
 	}
 	if a.Builtin && a.URL == "" {
 		return a, fmt.Errorf("built-in view")
+	}
+	if err := s.appAllowed(id, a.Name); err != nil {
+		return a, err
 	}
 	return a, nil
 }
@@ -652,6 +660,12 @@ func (s *Server) playJellyfinAt(id string, startAt float64, hasStart bool) error
 	ctx := context.Background()
 	it, err := s.Jellyfin.Playable(ctx, id)
 	if err != nil {
+		return err
+	}
+	if err := s.appAllowed("jellyfin", "Jellyfin"); err != nil {
+		return err
+	}
+	if err := s.ratingAllowed(it.OfficialRating); err != nil {
 		return err
 	}
 	start := it.Position()
@@ -989,6 +1003,10 @@ func (s *Server) filePlay(w http.ResponseWriter, r *http.Request) {
 		Path string `json:"path"`
 	}
 	if !readJSON(w, r, &req) {
+		return
+	}
+	if err := s.appAllowed("local-files", "Local Files"); err != nil {
+		jsonErr(w, http.StatusForbidden, err.Error())
 		return
 	}
 	start := 0.0
@@ -1475,8 +1493,14 @@ func (s *Server) searchTV(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) currentProfile() profiles.Public {
-	p := s.Profiles.Current()
-	return profiles.Public{ID: p.ID, Name: p.Name, Color: p.Color}
+	id := s.Profiles.Current().ID
+	for _, p := range s.Profiles.List() {
+		if p.ID == id {
+			p.JellyfinUser = ""
+			return p
+		}
+	}
+	return profiles.Public{ID: id}
 }
 
 // normTitle compares titles loosely ("The Matrix" = "the matrix", "Amélie" = "Amelie" is not

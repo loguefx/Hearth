@@ -103,6 +103,8 @@ type Player struct {
 	// returns what puts the TV back afterwards. HDRHint asks mpv to signal HDR to the screen.
 	Match   func(fps float64, hdr bool) (restore func())
 	HDRHint func() bool
+	// Allow can refuse to play (a kids profile's time is up).
+	Allow func() error
 	// Args adds options for this video (e.g. surround passthrough).
 	Args func() []string
 
@@ -132,6 +134,11 @@ func (p *Player) Playing() bool {
 func (p *Player) Play(req Request) error {
 	if !Available() {
 		return fmt.Errorf("mpv is not installed")
+	}
+	if p.Allow != nil {
+		if err := p.Allow(); err != nil {
+			return err
+		}
 	}
 	p.mu.Lock()
 	repeat := p.cmd != nil && req.URL == p.lastURL && time.Since(p.lastStart) < 3*time.Second

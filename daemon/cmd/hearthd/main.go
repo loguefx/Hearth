@@ -147,6 +147,12 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	var srv *api.Server
 	play := player.New(log, runDir, mode == "sway")
 	play.Before = launch.ShowPlayer
+	play.Allow = func() error {
+		if srv == nil {
+			return nil
+		}
+		return srv.MayWatch()
+	}
 	if !dev {
 		play.Args = func() []string {
 			if !settings.Get().Passthrough || srv != nil && srv.PrivateListening() {
@@ -292,6 +298,13 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	}
 	go srv.Updater.Run(ctx)
 	go srv.RunJellyfinRemote(ctx)
+	go srv.RunKidsClock(ctx)
+	srv.Jellyfin.MaxRating = func() string {
+		if p := profs.Current(); p.Kids {
+			return profiles.JellyfinRating(p.MaxAge)
+		}
+		return ""
+	}
 
 	// Casting from phone apps: DLNA renderer and DIAL (YouTube). On a dev PC only with
 	// -lan-shell, so a normal dev run doesn't advertise a TV on the developer's network.

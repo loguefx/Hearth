@@ -66,6 +66,7 @@ type Server struct {
 	tg          together      // watch together (Jellyfin SyncPlay)
 	sp          spotifyState  // Spotify Connect: what plays
 	pl          privateListen // private listening on a phone
+	par         parental      // kids profiles: parent PIN unlock, time limits
 	dlMu        sync.Mutex
 	downloading map[string]bool // Flathub apps being installed
 	sb          standby         // instant-on standby state
@@ -147,6 +148,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/profiles/update", s.profileUpdate)
 	api.HandleFunc("POST /api/profiles/remove", s.profileRemove)
 	api.HandleFunc("POST /api/profiles/switch", s.profileSwitch)
+	api.HandleFunc("POST /api/profiles/rules", s.profileRules)
+	api.HandleFunc("POST /api/parent/unlock", s.parentUnlock)
+	api.HandleFunc("POST /api/parent/pin", s.parentPIN)
+	api.HandleFunc("POST /api/parent/extend", s.parentExtend)
 	api.HandleFunc("POST /api/player/seek", s.playerSeek)
 	api.HandleFunc("POST /api/app/config", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Host, URL string }
@@ -225,7 +230,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/update", s.updateStatus)
 	api.HandleFunc("POST /api/update/check", s.updateCheck)
 	api.HandleFunc("POST /api/update/install", s.updateInstall)
-	mux.Handle("/api/", s.requireAuth(api))
+	mux.Handle("/api/", s.requireAuth(s.parentGate(api)))
 
 	// Casting receivers (DLNA, DIAL): reachable by any device on the home network.
 	if s.Cast != nil {

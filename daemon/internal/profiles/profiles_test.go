@@ -3,6 +3,7 @@ package profiles
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"hearth/internal/config"
@@ -72,5 +73,69 @@ func TestProfilesMerge(t *testing.T) {
 	a.Merge(b.Snapshot())
 	if _, ok := a.Get(sam.ID); ok {
 		t.Fatal("removed person came back")
+	}
+}
+
+func TestPINAndLimits(t *testing.T) {
+	s := Open(t.TempDir())
+	if s.HasPIN() || s.CheckPIN("1234") {
+		t.Fatal("no PIN yet")
+	}
+	if s.SetPIN("12a4") == nil || s.SetPIN("123") == nil {
+		t.Fatal("bad PINs accepted")
+	}
+	if err := s.SetPIN("2468"); err != nil || !s.CheckPIN("2468") || s.CheckPIN("2469") {
+		t.Fatal("PIN check")
+	}
+	if strings.Contains(s.f.PIN, "2468") {
+		t.Fatal("PIN stored in the clear")
+	}
+
+	kid, _ := s.Add("Mia", "")
+	if err := s.SetRules(kid.ID, Rules{Kids: true, Locked: true, DailyMinutes: 2, MaxAge: 9}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := s.Get(kid.ID); p.Locked || !p.Kids {
+		t.Fatal("kids profiles aren't locked")
+	}
+	day := "2026-12-04"
+	Today = func() string { return day }
+	if s.Left(kid.ID) != 2 || s.AddMinute(kid.ID) != 1 || s.AddMinute(kid.ID) != 0 {
+		t.Fatal("counting")
+	}
+	s.Extend(kid.ID, 30)
+	if s.Left(kid.ID) != 30 {
+		t.Fatal("extend", s.Left(kid.ID))
+	}
+	day = "2026-12-05" // a new day starts afresh
+	if s.Left(kid.ID) != 2 || s.AddMinute(kid.ID) != 1 {
+		t.Fatal("new day", s.Left(kid.ID))
+	}
+	if s.Left(Default) != -1 || s.AddMinute(Default) != -1 {
+		t.Fatal("adult profiles have no limit")
+	}
+	// Saved and read back.
+	s2 := Open(s.dir)
+	if !s2.CheckPIN("2468") || s2.Left(kid.ID) != 1 {
+		t.Fatal("not saved")
+	}
+	for _, l := range s2.List() {
+		if l.ID == kid.ID && (l.UsedToday != 1 || l.Allowed != 2 || l.MaxAge != 9) {
+			t.Fatalf("public %+v", l)
+		}
+	}
+}
+
+func TestRatings(t *testing.T) {
+	for r, want := range map[string]int{"PG-13": 13, "TV-Y7": 7, "us-PG": 10, "TV-MA": 17, "G": 0} {
+		if a, ok := RatingAge(r); !ok || a != want {
+			t.Errorf("%s = %d", r, a)
+		}
+	}
+	if _, ok := RatingAge(""); ok {
+		t.Error("unrated")
+	}
+	if JellyfinRating(0) != "" || JellyfinRating(9) != "TV-Y7" || JellyfinRating(13) != "PG-13" {
+		t.Error("jellyfin ratings")
 	}
 }

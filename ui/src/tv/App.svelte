@@ -11,6 +11,8 @@
   import Home from './Home.svelte';
   import Overlays from './Overlays.svelte';
   import ProfilePicker from './ProfilePicker.svelte';
+  import PinPad from './PinPad.svelte';
+  import TimesUp from './TimesUp.svelte';
   import Calibrate from './Calibrate.svelte';
   import MusicScreen from './MusicScreen.svelte';
   import Screensaver from './Screensaver.svelte';
@@ -94,7 +96,9 @@
       </div>
     {/key}
   {/if}
+  {#if ui.state?.profile.kids && ui.state.profile.allowed > 0 && ui.state.profile.usedToday >= ui.state.profile.allowed && !ui.picker}<TimesUp />{/if}
   {#if ui.picker && ui.state?.settings.setupDone}<ProfilePicker />{/if}
+  {#if ui.pin}<PinPad />{/if}
   <Overlays />
   {#if ui.calibrate}<Calibrate />{/if}
   {#if ui.spotify?.active && ui.spotify.title && ui.musicHidden !== ui.spotify.title && ui.state?.settings.setupDone && !ui.standby}<MusicScreen />{/if}
