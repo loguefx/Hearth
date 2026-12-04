@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Listener } from './listen';
   import { api, ApiError, type AppInfo, type NowPlaying } from '../lib/api';
   import Icon from '../tv/Icon.svelte';
   import PhoneSetup from './PhoneSetup.svelte';
@@ -202,16 +203,60 @@
     await api.searchTV(q).then(() => note('Searching on ' + tvName)).catch((e) => note(e.message));
     q = '';
   }
-  function listen() {
-    const r = new Speech();
-    r.lang = navigator.language;
-    r.onresult = (e: any) => {
-      q = e.results[0][0].transcript;
+  // Voice search. Where the browser recognises speech (https pages), hold the mic and talk;
+  // the words appear as you speak and are searched when you let go. Elsewhere (the TV's
+  // plain-http address) the phone keyboard's own dictation does it: the mic opens the
+  // keyboard and the search goes to the TV once you stop talking.
+  let rec: any = null;
+  let dictating = $state(false);
+  let qInput = $state<HTMLInputElement>();
+  function micDown(e: PointerEvent) {
+    e.preventDefault();
+    buzz();
+    if (!canListen) {
+      dictating = true;
+      qInput?.focus();
+      note('Tap 🎤 on your keyboard and speak');
+      return;
+    }
+    rec = new Speech();
+    rec.lang = navigator.language;
+    rec.interimResults = true;
+    rec.onresult = (ev: any) => (q = [...ev.results].map((x: any) => x[0].transcript).join(''));
+    rec.onend = () => {
+      listening = false;
+      rec = null;
       searchTV();
     };
-    r.onend = () => (listening = false);
     listening = true;
-    r.start();
+    rec.start();
+  }
+  function micUp() {
+    rec?.stop(); // a tap (not a hold) keeps listening until you pause
+  }
+  $effect(() => {
+    if (!dictating || !q.trim()) return;
+    const t = setTimeout(() => {
+      dictating = false;
+      qInput?.blur();
+      searchTV();
+    }, 1600);
+    return () => clearTimeout(t);
+  });
+
+  // Private listening: the TV's sound on this phone.
+  const ear = new Listener();
+  let hearing = $state(false);
+  ear.onEnd = (err) => {
+    hearing = false;
+    if (err) note(err);
+  };
+  function toggleListen() {
+    buzz();
+    if (ear.active) return ear.stop();
+    hearing = true;
+    note('Sound is on your phone. Plug in headphones.');
+    ear.start();
   }
 
   async function sendText() {
@@ -275,10 +320,8 @@
       {#if tab === 'remote'}
         <form class="search" onsubmit={(e) => { e.preventDefault(); searchTV(); }}>
           <span class="sicon"><Icon name="search" size="1.1rem" /></span>
-          <input bind:value={q} placeholder={canListen ? 'Search the TV' : 'Search the TV (tap 🎤 on your keyboard to speak)'} autocomplete="off" enterkeyhint="search" />
-          {#if canListen}
-            <button class="mic" class:on={listening} type="button" onclick={listen} aria-label="Speak">🎤</button>
-          {/if}
+          <input bind:this={qInput} bind:value={q} placeholder={listening ? 'Listening…' : 'Search the TV'} autocomplete="off" enterkeyhint="search" onblur={() => (dictating = false)} />
+          <button class="mic" class:on={listening || dictating} type="button" onpointerdown={micDown} onpointerup={micUp} onpointercancel={micUp} oncontextmenu={(e) => e.preventDefault()} aria-label="Hold to speak">🎤</button>
         </form>
         {#if np}
           <section class="np">
@@ -340,6 +383,7 @@
           <button class="btn" onclick={() => send('mute')} aria-label="Mute"><Icon name="mute" size="1.4rem" /></button>
           <button class="btn" onclick={() => send('volup')} aria-label="Volume up"><Icon name="volup" size="1.4rem" /></button>
         </div>
+        <button class="btn listen" class:on={hearing} onclick={toggleListen}>🎧 {hearing ? 'Listening on this phone · tap to stop' : 'Listen on this phone'}</button>
         <form class="type" onsubmit={(e) => { e.preventDefault(); sendText(); }}>
           <input bind:value={text} placeholder="Type on TV…" autocomplete="off" enterkeyhint="send" />
           <button class="btn primary" type="submit">Send</button>
@@ -406,6 +450,14 @@
     height: 0.6rem;
     border-radius: 50%;
     background: #3ddc84;
+  }
+  .listen {
+    width: 100%;
+    justify-content: center;
+  }
+  .listen.on {
+    background: #1f6f43;
+    color: #fff;
   }
   .center {
     text-align: center;

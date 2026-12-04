@@ -71,7 +71,8 @@ type Settings struct {
 	Overscan       int      `json:"overscan"`    // % trimmed from each edge for TVs that crop the picture (0–6)
 	ReduceMotion   bool     `json:"reduceMotion"`
 	NavSound       bool     `json:"navSound"`
-	Installed      []string `json:"installed"` // app ids in Home order
+	Passthrough    bool     `json:"passthrough"` // surround formats go to the TV / receiver undecoded
+	Installed      []string `json:"installed"`   // app ids in Home order
 	Hidden         []string `json:"hidden"`
 	Sources        []string `json:"sources"` // extra catalog URLs
 	MediaDirs      []string `json:"mediaDirs"`
@@ -107,10 +108,11 @@ func Defaults() Settings {
 			Enabled: true, PowerOnTV: true, SwitchInput: true,
 			PauseOnTVOff: true, StandbyTVOnPowerOff: false, VolumeViaTV: true,
 		},
-		Casting: Casting{YouTube: true, AirPlay: true, DLNA: true, Jellyfin: true, Spotify: true, Guests: "ask"},
-		Updates: Updates{Auto: true, Channel: "stable"},
-		Standby: Standby{WithTV: true, IdleHours: 4, DeepMins: 30},
-		Display: Display{MatchRate: true, HDR: true},
+		Casting:     Casting{YouTube: true, AirPlay: true, DLNA: true, Jellyfin: true, Spotify: true, Guests: "ask"},
+		Updates:     Updates{Auto: true, Channel: "stable"},
+		Standby:     Standby{WithTV: true, IdleHours: 4, DeepMins: 30},
+		Display:     Display{MatchRate: true, HDR: true},
+		Passthrough: true,
 	}
 }
 

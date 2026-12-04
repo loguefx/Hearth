@@ -63,8 +63,9 @@ type Server struct {
 
 	Peers       *peers.Store // the other Hearth TVs in the house
 	peer        peerState
-	tg          together     // watch together (Jellyfin SyncPlay)
-	sp          spotifyState // Spotify Connect: what plays
+	tg          together      // watch together (Jellyfin SyncPlay)
+	sp          spotifyState  // Spotify Connect: what plays
+	pl          privateListen // private listening on a phone
 	dlMu        sync.Mutex
 	downloading map[string]bool // Flathub apps being installed
 	sb          standby         // instant-on standby state
@@ -190,6 +191,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/system/slots", s.systemSlots)
 	api.HandleFunc("POST /api/sdk/{call}", s.sdkCall)
 	api.HandleFunc("GET /api/spotify", s.spotifyGet)
+	api.HandleFunc("GET /api/listen", s.listen)
+	api.HandleFunc("POST /api/listen/stop", s.listenStop)
 	api.HandleFunc("POST /api/spotify/event", s.spotifyEvent)
 	api.HandleFunc("GET /api/together", s.togetherState)
 	api.HandleFunc("POST /api/together/start", s.togetherStart)

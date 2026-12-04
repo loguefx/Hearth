@@ -21,7 +21,7 @@ COMMON=(
   network-manager wpasupplicant iw wireless-regdb avahi-daemon libnss-mdns
   sway swaybg polkitd plymouth xwayland flatpak
   chromium mpv v4l-utils inputattach
-  pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth bluez shairport-sync libpulse0
+  pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth bluez shairport-sync libpulse0 pulseaudio-utils
   fonts-noto-core fonts-noto-color-emoji fonts-inter
   libgl1-mesa-dri mesa-va-drivers
   unattended-upgrades cloud-guest-utils e2fsprogs zram-tools initramfs-tools rsync

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"hearth/internal/audio"
 	"hearth/internal/cast"
 	"hearth/internal/display"
 	"hearth/internal/peers"
@@ -140,8 +141,26 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {
 		runDir = filepath.Join(x, "hearth")
 	}
+	if !dev {
+		go api.CleanupPrivate()
+	}
+	var srv *api.Server
 	play := player.New(log, runDir, mode == "sway")
 	play.Before = launch.ShowPlayer
+	if !dev {
+		play.Args = func() []string {
+			if !settings.Get().Passthrough || srv != nil && srv.PrivateListening() {
+				return nil
+			}
+			_, codecs := audio.Receiver()
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if list := audio.PreparePassthrough(ctx, codecs); list != "" {
+				return []string{"--audio-spdif=" + list}
+			}
+			return nil
+		}
+	}
 	if mode == "sway" {
 		play.HDRHint = func() bool { return settings.Get().Display.HDR }
 		play.Match = func(fps float64, hdr bool) func() {
@@ -177,7 +196,7 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 		uiFS = os.DirFS(uiDir)
 	}
 
-	srv := &api.Server{
+	srv = &api.Server{
 		Log: log, Version: version, Dev: dev, LANShell: lan, Port: port, UI: uiFS, Ctx: ctx,
 		Settings: settings, Catalog: cat, Bus: bus, Launcher: launch, Player: play, Watch: ws,
 		Jellyfin: jellyfin.New(settings, version), CEC: cec.New(log),

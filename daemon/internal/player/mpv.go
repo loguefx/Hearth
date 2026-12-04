@@ -103,6 +103,8 @@ type Player struct {
 	// returns what puts the TV back afterwards. HDRHint asks mpv to signal HDR to the screen.
 	Match   func(fps float64, hdr bool) (restore func())
 	HDRHint func() bool
+	// Args adds options for this video (e.g. surround passthrough).
+	Args func() []string
 
 	mu   sync.Mutex
 	cmd  *exec.Cmd
@@ -160,6 +162,9 @@ func (p *Player) Play(req Request) error {
 	}
 	if p.fullscreen {
 		args = append(args, "--fs")
+	}
+	if p.Args != nil {
+		args = append(args, p.Args()...)
 	}
 	if p.HDRHint != nil && p.HDRHint() {
 		args = append(args, "--target-colorspace-hint=yes")
