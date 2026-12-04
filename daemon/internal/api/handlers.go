@@ -1166,7 +1166,9 @@ func (s *Server) updateInstall(w http.ResponseWriter, r *http.Request) {
 func (s *Server) wifiList(w http.ResponseWriter, r *http.Request) {
 	st := network.GetStatus(r.Context())
 	resp := map[string]any{"status": st, "networks": []network.Network{}}
-	if st.Available && r.URL.Query().Get("scan") != "0" {
+	if s.hotspotOn() { // the radio is the setup hotspot now: offer what it saw before
+		resp["networks"] = network.LastScan()
+	} else if st.Available && r.URL.Query().Get("scan") != "0" {
 		if list, err := network.Scan(r.Context()); err == nil {
 			resp["networks"] = list
 		} else {
@@ -1181,7 +1183,23 @@ func (s *Server) wifiConnect(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	// The radio can't be both: during phone setup the hotspot goes off (the phone on it
+	// reconnects at home) and comes back if joining fails, e.g. a wrong password.
+	wasHotspot := s.hotspotOn()
+	s.setup.mu.Lock()
+	s.setup.joining = true
+	s.setup.mu.Unlock()
+	defer func() {
+		s.setup.mu.Lock()
+		s.setup.joining = false
+		s.setup.mu.Unlock()
+	}()
+	s.stopHotspot(r)
 	if err := network.Connect(r.Context(), req.SSID, req.Password); err != nil {
+		if wasHotspot && !s.Settings.Get().SetupDone {
+			_ = s.startHotspot(r)
+			s.notice("Couldn't join "+req.SSID, "Check the password and try again from your phone.")
+		}
 		jsonErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1221,7 +1239,11 @@ func (s *Server) pairAccept(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: "sb_token", Value: token, Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: 400 * 24 * 3600})
 	s.Bus.Publish("paired", nil)
-	s.notice(name+" paired", "It can now control this TV.")
+	if s.Settings.Get().SetupDone {
+		s.notice(name+" paired", "It can now control this TV.")
+	} else {
+		s.Bus.Publish("setup-phone", name) // the TV's setup screen follows along
+	}
 	ok(w)
 }
 

@@ -1,10 +1,13 @@
 <script lang="ts">
   import { api, ApiError, type AppInfo, type NowPlaying } from '../lib/api';
   import Icon from '../tv/Icon.svelte';
+  import PhoneSetup from './PhoneSetup.svelte';
 
   type Tab = 'remote' | 'cast' | 'apps';
   let tvName = $state('Hearth');
-  let phase = $state<'loading' | 'pair-name' | 'pair-code' | 'ready' | 'offline'>('loading');
+  let phase = $state<'loading' | 'pair-name' | 'pair-code' | 'setup' | 'ready' | 'offline'>('loading');
+  // Scanned the TV's setup code: set the TV up from here once paired.
+  const setupLink = new URLSearchParams(location.hash.slice(1)).get('setup') === '1';
   let deviceName = $state(localStorage.getItem('sb-name') || guessName());
   let pairId = $state('');
   let code = $state('');
@@ -36,12 +39,20 @@
       if (h.paired) {
         loadApps();
         dropInvite();
+        maybeSetup();
       }
     } catch {
       phase = 'offline';
     }
   }
   init();
+
+  // A TV that isn't set up yet: the setup wizard instead of the remote.
+  async function maybeSetup() {
+    if (!setupLink) return;
+    const st = await api.state().catch(() => null);
+    if (st && !st.settings.setupDone) phase = 'setup';
+  }
 
   function dropInvite() {
     invite = '';
@@ -57,6 +68,7 @@
         dropInvite();
         phase = 'ready';
         loadApps();
+        maybeSetup();
       } catch (e) {
         error = (e as Error).message + ' You can pair with a code instead.';
         dropInvite();
@@ -245,6 +257,8 @@
       {#if error}<p class="err">{error}</p>{/if}
       <button class="btn" onclick={() => (phase = 'pair-name')}>Start over</button>
     </div>
+  {:else if phase === 'setup'}
+    <PhoneSetup bind:tvName ondone={() => { phase = 'ready'; note(`${tvName} is ready`); loadApps(); }} />
   {:else}
     <main>
       {#if tab === 'remote'}

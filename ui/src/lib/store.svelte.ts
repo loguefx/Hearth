@@ -56,6 +56,8 @@ export const ui = $state({
   played: 0,
   // The "Opening Netflix" splash shown while an app's window starts.
   opening: null as AppInfo | null,
+  /** The phone setting the TV up (first-boot setup from a phone). */
+  setupPhone: '',
   /** Instant-on standby: the screen is off, everything paused. */
   standby: false,
   /** Recent button presses and where they came from (Settings → HDMI-CEC remote test). */
@@ -316,6 +318,10 @@ export function connectEvents() {
       }
       case 'toast':
         toast(ev.data.title, ev.data.detail);
+        break;
+      case 'setup-phone':
+        ui.setupPhone = ev.data;
+        loadState();
         break;
       case 'standby':
         ui.standby = true;

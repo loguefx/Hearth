@@ -60,7 +60,8 @@ type Server struct {
 	profileMu sync.Mutex
 	jfMu      sync.Mutex
 
-	sb standby // instant-on standby state
+	sb    standby    // instant-on standby state
+	setup setupState // phone setup (and its hotspot)
 
 	castMu      sync.Mutex
 	castDecided map[string]bool      // guest address → allowed (answered on the TV)
@@ -167,6 +168,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/system/power", s.power)
 	api.HandleFunc("GET /api/timezone", s.timezone)
 	api.HandleFunc("GET /api/system/slots", s.systemSlots)
+	api.HandleFunc("POST /api/setup/start", s.setupStart)
+	api.HandleFunc("POST /api/setup/stop", s.setupStop)
 	api.HandleFunc("GET /api/standby", s.standbyAPI)
 	api.HandleFunc("POST /api/standby", s.standbyAPI)
 	api.HandleFunc("POST /api/timezone", s.setTimezone)
@@ -192,6 +195,9 @@ func (s *Server) Handler() http.Handler {
 	// Static UI.
 	static := http.FileServerFS(s.UI)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if s.captivePortal(w, r) {
+			return
+		}
 		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
 			if !s.isLocalShell(r) {
 				http.Redirect(w, r, "/remote", http.StatusFound)

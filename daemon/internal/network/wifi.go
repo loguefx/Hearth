@@ -134,6 +134,7 @@ func Scan(ctx context.Context) ([]Network, error) {
 		}
 		return list[i].Signal > list[j].Signal
 	})
+	remember(list)
 	return list, nil
 }
 

@@ -7,6 +7,10 @@
   import Icon from './Icon.svelte';
   import Keyboard from './Keyboard.svelte';
   import Wifi from './Wifi.svelte';
+  import SetupByPhone from './SetupByPhone.svelte';
+
+  // First a choice: set up from a phone (recommended) or with the remote.
+  let mode = $state<'choose' | 'phone' | 'remote'>('choose');
 
   const STEPS = 4;
   let step = $state(0);
@@ -57,7 +61,7 @@
 
   $effect(() => {
     // Already online (Ethernet, or Wi-Fi set up before): say so briefly and move on.
-    if (step === 0 && online) {
+    if (mode === 'remote' && step === 0 && online) {
       const t = setTimeout(next, 1600);
       return () => clearTimeout(t);
     }
@@ -86,7 +90,24 @@
   <p class="brand">Hearth</p>
 
   <section class="body">
-  {#if step === 0}
+  {#if mode === 'choose'}
+    <h1>Welcome to Hearth</h1>
+    <p class="lead dim">Let's get your TV ready. It takes about a minute.</p>
+    <div class="choices" data-nav-row>
+      <button class="choice focusable" data-nav data-nav-default onclick={() => (mode = 'phone')}>
+        <Icon name="phone" size="2.5rem" />
+        <span class="ct">Set up with your phone</span>
+        <span class="cd dim">Recommended: type passwords on your phone</span>
+      </button>
+      <button class="choice focusable" data-nav onclick={() => { mode = 'remote'; setTimeout(() => focusInitial(), 30); }}>
+        <Icon name="tv" size="2.5rem" />
+        <span class="ct">Use the remote</span>
+        <span class="cd dim">Everything on the TV screen</span>
+      </button>
+    </div>
+  {:else if mode === 'phone'}
+    <SetupByPhone onremote={() => { mode = 'remote'; setTimeout(() => focusInitial(), 30); }} />
+  {:else if step === 0}
     {#if online}
       <h1>You're connected</h1>
       <p class="ok"><Icon name="check" size="2rem" /> {net?.connected ? `Wi-Fi · ${net.connected}` : net?.ethernet ? 'Ethernet' : 'Online'}</p>
@@ -142,7 +163,7 @@
   {/if}
   </section>
 
-  <div class="dots">
+  <div class="dots" class:hidden={mode !== 'remote'}>
     {#each Array(STEPS) as _, i}<span class:cur={i === step}></span>{/each}
   </div>
 </div>
@@ -181,6 +202,37 @@
     font-size: 3rem;
     font-weight: 700;
     letter-spacing: -0.02em;
+  }
+  .choices {
+    display: flex;
+    gap: 2rem;
+  }
+  .choice {
+    width: 26rem;
+    display: grid;
+    justify-items: center;
+    gap: 0.75rem;
+    padding: 2.5rem 2rem;
+    border-radius: 1.5rem;
+    background: var(--surface);
+  }
+  .choice:focus {
+    background: var(--text);
+    color: var(--bg);
+  }
+  .choice:focus .dim {
+    color: inherit;
+    opacity: 0.7;
+  }
+  .ct {
+    font-size: 1.75rem;
+    font-weight: 700;
+  }
+  .cd {
+    font-size: 1.25rem;
+  }
+  .hidden {
+    visibility: hidden;
   }
   .lead {
     font-size: 1.5rem;
