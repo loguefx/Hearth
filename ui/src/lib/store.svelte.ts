@@ -56,6 +56,8 @@ export const ui = $state({
   played: 0,
   // The "Opening Netflix" splash shown while an app's window starts.
   opening: null as AppInfo | null,
+  /** Instant-on standby: the screen is off, everything paused. */
+  standby: false,
   /** Recent button presses and where they came from (Settings → HDMI-CEC remote test). */
   inputs: [] as { action: string; from: string; at: number }[],
   /** The "Fit to screen" calibration is showing. */
@@ -314,6 +316,15 @@ export function connectEvents() {
       }
       case 'toast':
         toast(ev.data.title, ev.data.detail);
+        break;
+      case 'standby':
+        ui.standby = true;
+        ui.menu = null;
+        ui.quick = false;
+        break;
+      case 'wake':
+        ui.standby = false;
+        setTimeout(() => focusInitial(ui.focusId), 60);
         break;
       case 'input':
         ui.inputs = [{ ...ev.data, at: Date.now() }, ...ui.inputs].slice(0, 6);

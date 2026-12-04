@@ -43,6 +43,7 @@
     if (['network', 'about', 'remotes'].includes(current) && !sys) api.system().then((v) => (sys = v));
     if (current === 'remotes') api.devices().then((d) => (devices = d));
     if (current === 'system' && !tz) api.timezone().then((v) => (tz = v));
+    if (current === 'system') api.standbyState().then((v) => (deepSleep = v.deepSleep)).catch(() => {});
     if (current === 'sound') api.sound().then((v) => (snd = v)).catch(() => {});
     if (current === 'display' && !disp) api.display().then((v) => (disp = v)).catch(() => {});
     if (current === 'updates' && !slots) api.slots().then((v) => (slots = v)).catch(() => {});
@@ -91,6 +92,12 @@
           : [{ label: 'Remove profile', danger: true, run: async () => { if (await attempt(api.profileRemove(p.id))) toast(`${p.name} removed`, 'Their Continue watching and app sign-ins are deleted.'); } }]),
       ],
     };
+  }
+
+  let deepSleep = $state(false);
+  /** A pick-one menu for numeric settings (✓ on the current choice). */
+  function pick(title: string, options: number[], cur: number, label: (v: number) => string, run: (v: number) => void) {
+    ui.menu = { title, items: options.map((v) => ({ label: (v === cur ? '✓  ' : '') + label(v), run: () => run(v) })) };
   }
 
   // --- display ---
@@ -517,6 +524,16 @@
       {:else if current === 'system'}
         <SettingRow
           navId="first-system"
+          label="Sleep"
+          detail="Hearth rests with the screen off and wakes in a second, right where you were. Wake it with any remote, your phone or by turning the TV on."
+          onclick={() => attempt(api.standby('sleep'))}
+        />
+        <SettingRow label="Sleep with the TV" detail="Rest when the TV turns off (needs HDMI-CEC)." toggle={s.standby.withTV} onclick={() => set({ standby: { ...s.standby, withTV: !s.standby.withTV } })} />
+        <SettingRow label="Sleep when idle" value={s.standby.idleHours ? `After ${s.standby.idleHours} h on Home` : 'Never'} onclick={() => pick('Sleep when nothing has been pressed for', [1, 2, 4, 8, 0], s.standby.idleHours, (h) => (h ? `${h} hours` : 'Never'), (h) => set({ standby: { ...s.standby, idleHours: h } }))} />
+        {#if deepSleep}
+          <SettingRow label="Deep sleep" detail="Uses almost no power after a while asleep. Waking takes a few seconds; a USB remote or keyboard wakes it." value={s.standby.deepMins ? `After ${s.standby.deepMins} min` : 'Never'} onclick={() => pick('Deep sleep after sleeping for', [10, 30, 60, 0], s.standby.deepMins, (m) => (m ? `${m} minutes` : 'Never'), (m) => set({ standby: { ...s.standby, deepMins: m } }))} />
+        {/if}
+        <SettingRow
           label="Time zone"
           value={tz ? tzName(tz.zone) : '…'}
           detail={tz && !tz.canChange ? 'Follows your PC in dev mode.' : 'Set automatically when you pair a phone.'}

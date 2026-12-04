@@ -1,8 +1,10 @@
-// Let the Hearth user manage Wi-Fi, set the time zone, and restart / power off the device.
+// Let the Hearth user manage Wi-Fi, set the time zone, restart / power off the device, and
+// put it into deep sleep (instant-on standby on PCs).
 polkit.addRule(function (action, subject) {
   if (subject.user !== "hearth") return;
   if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0) return polkit.Result.YES;
   if (action.id.indexOf("org.freedesktop.login1.reboot") === 0 ||
-      action.id.indexOf("org.freedesktop.login1.power-off") === 0) return polkit.Result.YES;
+      action.id.indexOf("org.freedesktop.login1.power-off") === 0 ||
+      action.id.indexOf("org.freedesktop.login1.suspend") === 0) return polkit.Result.YES;
   if (action.id === "org.freedesktop.timedate1.set-timezone") return polkit.Result.YES;
 });

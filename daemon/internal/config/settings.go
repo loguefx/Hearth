@@ -32,6 +32,13 @@ type Display struct {
 	Mode string `json:"mode"`
 }
 
+// Standby: instead of switching off, Hearth rests with the screen off and wakes instantly.
+type Standby struct {
+	WithTV    bool `json:"withTV"`    // go into standby when the TV turns off (CEC)
+	IdleHours int  `json:"idleHours"` // on Home with nothing pressed this long; 0 = never
+	DeepMins  int  `json:"deepMins"`  // PCs: suspend to RAM after this long in standby; 0 = never
+}
+
 type Updates struct {
 	Auto    bool   `json:"auto"`    // install automatically when the TV is idle
 	Channel string `json:"channel"` // stable | beta
@@ -72,6 +79,7 @@ type Settings struct {
 	CEC            CEC      `json:"cec"`
 	Casting        Casting  `json:"casting"`
 	Display        Display  `json:"display"`
+	Standby        Standby  `json:"standby"`
 	Jellyfin       Jellyfin `json:"jellyfin"`
 	Updates        Updates  `json:"updates"`
 }
@@ -98,6 +106,7 @@ func Defaults() Settings {
 		},
 		Casting: Casting{YouTube: true, AirPlay: true, DLNA: true, Jellyfin: true, Guests: "ask"},
 		Updates: Updates{Auto: true, Channel: "stable"},
+		Standby: Standby{WithTV: true, IdleHours: 4, DeepMins: 30},
 	}
 }
 

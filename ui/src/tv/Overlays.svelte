@@ -123,7 +123,7 @@
       </div>
       <div class="qgrid" data-nav-row>
         <button class="qbtn focusable" data-nav onclick={() => attempt(api.cecAction('standby'), 'TV did not respond')}><Icon name="moon" size="2rem" /><span>TV off</span></button>
-        <button class="qbtn focusable" data-nav onclick={() => attempt(api.power('poweroff'))}><Icon name="power" size="2rem" /><span>Power off</span></button>
+        <button class="qbtn focusable" data-nav onclick={() => { ui.quick = false; attempt(api.standby('sleep')); }}><Icon name="power" size="2rem" /><span>Sleep</span></button>
         <button class="qbtn focusable" data-nav onclick={() => { ui.quick = false; goHome(); }}><Icon name="tv" size="2rem" /><span>Home</span></button>
       </div>
       <button

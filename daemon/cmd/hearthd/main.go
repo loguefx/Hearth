@@ -227,7 +227,12 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 			}
 		}
 		bus.Publish("tv-standby", nil)
+		if settings.Get().Standby.WithTV {
+			srv.EnterStandby("TV off")
+		}
 	}
+	srv.CEC.OnWake = func() { srv.Wake("TV on", true) }
+	go srv.RunStandby(ctx.Done())
 	go func() {
 		srv.ApplyCEC()
 		if st := settings.Get(); st.CEC.Enabled && st.CEC.PowerOnTV && !dev {

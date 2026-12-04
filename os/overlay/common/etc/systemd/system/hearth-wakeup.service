@@ -1,0 +1,10 @@
+# Remotes and keyboards on USB can wake Hearth from deep sleep.
+[Unit]
+Description=Hearth: USB devices wake the box from deep sleep
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hearth/wakeup-sources
+
+[Install]
+WantedBy=multi-user.target sleep.target

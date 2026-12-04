@@ -98,6 +98,8 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		st.Screensaver = max(0, min(st.Screensaver, 60))
 		st.Overscan = max(0, min(st.Overscan, 6))
+		st.Standby.IdleHours = max(0, min(st.Standby.IdleHours, 24))
+		st.Standby.DeepMins = max(0, min(st.Standby.DeepMins, 240))
 		if !slices.Contains([]string{"ask", "allow", "block"}, st.Casting.Guests) {
 			st.Casting.Guests = "ask"
 		}
@@ -339,6 +341,10 @@ func hostOf(u string) string {
 }
 
 func (s *Server) wakeTV() {
+	if s.Standby() { // something is about to play: come out of standby (this turns the TV on)
+		s.Wake("playback", false)
+		return
+	}
 	st := s.Settings.Get()
 	if st.CEC.Enabled && st.CEC.PowerOnTV {
 		go func() { _ = s.CEC.WakeTV(st.CEC.SwitchInput) }()
@@ -845,6 +851,11 @@ func (s *Server) filePlay(w http.ResponseWriter, r *http.Request) {
 
 // Action handles a remote button from any source (CEC, phone remote).
 func (s *Server) Action(a string) {
+	s.Active()
+	if s.Standby() { // the press that wakes Hearth only wakes it
+		s.Wake("remote", false)
+		return
+	}
 	st := s.Settings.Get()
 	switch a {
 	case "home":

@@ -96,7 +96,7 @@ systemctl set-default graphical.target
 # Boot screen: Hearth's logo from the bootloader until the TV interface is up.
 plymouth-set-default-theme hearth
 update-initramfs -u -k all
-systemctl enable bluetooth.service
+systemctl enable bluetooth.service hearth-wakeup.service
 # AirPlay: hearthd runs shairport-sync itself, inside the TV's sound session.
 systemctl mask shairport-sync.service
 systemctl mask getty@tty1.service

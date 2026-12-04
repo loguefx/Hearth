@@ -22,6 +22,7 @@ export interface Settings {
   profilesAsk: boolean;
   tmdbSet: boolean;
   overscan: number;
+  standby: { withTV: boolean; idleHours: number; deepMins: number };
   region: string;
   reduceMotion: boolean;
   navSound: boolean;
@@ -340,6 +341,8 @@ export const api = {
   nowPlaying: () => get<NowPlaying | null>('/api/nowplaying'),
   seek: (position: number) => post('/api/player/seek', { position }),
   searchTV: (q: string) => post('/api/search/tv', { q }),
+  standby: (action: 'sleep' | 'wake' | 'active') => post('/api/standby', { action }),
+  standbyState: () => get<{ standby: boolean; deepSleep: boolean }>('/api/standby'),
   slots: () => get<{ ab: boolean; current?: string; prepared?: string; updated?: string; 'rolled-back'?: string }>('/api/system/slots'),
   searchKey: (key: string) => post('/api/search/key', { key }),
   searchOpen: (appId: string, title: string) => post('/api/search/open', { appId, title }),

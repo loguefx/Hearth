@@ -1,0 +1,6 @@
+#!/bin/sh
+# Deep sleep (PCs): let USB remotes, keyboards and controllers wake the box, like a TV remote.
+for f in /sys/bus/usb/devices/*/power/wakeup; do
+  [ -w "$f" ] && echo enabled > "$f" 2>/dev/null
+done
+exit 0

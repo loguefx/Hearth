@@ -282,6 +282,17 @@ func (l *Launcher) Home() error {
 	return l.swaymsg("workspace shell")
 }
 
+// Screen turns the display output off (standby) or back on. Sway mode only.
+func (l *Launcher) Screen(on bool) error {
+	if l.Mode != "sway" {
+		return nil
+	}
+	if on {
+		return l.swaymsg("output * power on")
+	}
+	return l.swaymsg("output * power off")
+}
+
 // ShowPlayer switches to the native player workspace.
 func (l *Launcher) ShowPlayer() {
 	if l.Mode == "sway" {

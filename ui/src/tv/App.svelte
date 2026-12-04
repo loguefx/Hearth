@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { focusInitial, onBack } from '../lib/nav';
+  import { focusInitial, onBack, onTyping } from '../lib/nav';
+  import { api } from '../lib/api';
   import { goBack, ui } from '../lib/store.svelte';
   import AppPage from './AppPage.svelte';
   import Files from './Files.svelte';
@@ -29,6 +30,35 @@
   });
 
   const viewKey = $derived(JSON.stringify(ui.view));
+
+  // Standby: the first key press only wakes Hearth (the server turns the screen back on).
+  $effect(() => {
+    if (!ui.standby) return;
+    const off = onTyping(() => (api.standby('wake').catch(() => {}), true));
+    const nav = (e: KeyboardEvent) => {
+      if (!ui.standby) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      api.standby('wake').catch(() => {});
+    };
+    addEventListener('keydown', nav, true);
+    return () => {
+      off();
+      removeEventListener('keydown', nav, true);
+    };
+  });
+  // Someone is using the TV: reset "sleep when idle" (at most once a minute).
+  let lastPing = 0;
+  $effect(() => {
+    const ping = () => {
+      if (Date.now() - lastPing > 60_000) {
+        lastPing = Date.now();
+        api.standby('active').catch(() => {});
+      }
+    };
+    addEventListener('keydown', ping, { passive: true });
+    return () => removeEventListener('keydown', ping);
+  });
 </script>
 
 <main class="stage">
@@ -67,9 +97,17 @@
   <Overlays />
   {#if ui.calibrate}<Calibrate />{/if}
   <Screensaver />
+  {#if ui.standby}<div class="standby" aria-hidden="true"></div>{/if}
 </main>
 
 <style>
+  .standby {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    background: #000;
+    cursor: none;
+  }
   .stage {
     position: fixed;
     inset: 0;

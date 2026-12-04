@@ -60,6 +60,8 @@ type Server struct {
 	profileMu sync.Mutex
 	jfMu      sync.Mutex
 
+	sb standby // instant-on standby state
+
 	castMu      sync.Mutex
 	castDecided map[string]bool      // guest address → allowed (answered on the TV)
 	castAsks    map[string]chan bool // open "may this device cast?" questions
@@ -165,6 +167,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/system/power", s.power)
 	api.HandleFunc("GET /api/timezone", s.timezone)
 	api.HandleFunc("GET /api/system/slots", s.systemSlots)
+	api.HandleFunc("GET /api/standby", s.standbyAPI)
+	api.HandleFunc("POST /api/standby", s.standbyAPI)
 	api.HandleFunc("POST /api/timezone", s.setTimezone)
 	api.HandleFunc("GET /api/sound", s.sound)
 	api.HandleFunc("POST /api/sound", s.setSound)
