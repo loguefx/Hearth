@@ -28,6 +28,7 @@ type Request struct {
 	Title      string
 	Artwork    string  // shown on the phone remote's now-playing card
 	Start      float64 // seconds
+	Paused     bool    // start paused (watch together: wait for the group)
 	OnProgress func(pos, dur float64, paused bool)
 	OnStop     func(pos, dur float64)
 	// Skip-intro / up-next information for the overlay (nil: none).
@@ -36,6 +37,9 @@ type Request struct {
 	OnNext func()
 	// OnMove: "Move to another TV" was chosen in the menu at this position (seconds).
 	OnMove func(pos float64)
+	// OnMessage gets the overlay's "script-message hearth-sync …" (watch together: the
+	// viewer's pause / play / seek go to the group instead of straight to the player).
+	OnMessage func(args []string)
 }
 
 // Extras tell the overlay where intros and credits are and what comes next.
@@ -45,6 +49,8 @@ type Extras struct {
 	Next    *Next   `json:"next,omitempty"`
 	Info    *Info   `json:"info,omitempty"` // the pause screen
 	Move    bool    `json:"move"`           // "Move to another TV" in the menu
+	// Together: watching with others (Jellyfin SyncPlay); pause/seek go to the group.
+	Together bool `json:"together"`
 }
 
 // Info is what the pause screen shows about the film or episode.
@@ -151,7 +157,10 @@ func (p *Player) Play(req Request) error {
 	if p.fullscreen {
 		args = append(args, "--fs")
 	}
-	if req.Start > 5 {
+	if req.Paused {
+		args = append(args, "--pause")
+	}
+	if req.Start > 5 || (req.Paused && req.Start > 0) { // a group needs the exact second
 		args = append(args, fmt.Sprintf("--start=%.0f", req.Start))
 	}
 	info := filepath.Join(p.runDir, "extras-"+strconv.Itoa(gen)+".json")
@@ -179,6 +188,9 @@ func (p *Player) Play(req Request) error {
 	var pos, dur float64
 	var paused bool
 	done := make(chan struct{})
+	if req.OnMessage != nil {
+		go p.listen(sock, done, req.OnMessage)
+	}
 	go func() {
 		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
@@ -363,10 +375,10 @@ q          quit-watch-later
 STOP       quit-watch-later
 ENTER      script-message hearth ok
 KP_ENTER   script-message hearth ok
-SPACE      cycle pause
-PLAYPAUSE  cycle pause
-PLAY       set pause no
-PAUSE      set pause yes
+SPACE      script-message hearth playpause
+PLAYPAUSE  script-message hearth playpause
+PLAY       script-message hearth play
+PAUSE      script-message hearth pause
 LEFT       repeatable script-message hearth left
 RIGHT      repeatable script-message hearth right
 UP         repeatable script-message hearth up
@@ -403,4 +415,36 @@ background-color="#0E0F12"
 		return "", err
 	}
 	return mpvConf, os.WriteFile(mpvConf, []byte(conf), 0o644)
+}
+
+// listen follows mpv's events on its control socket and passes on the overlay's
+// "hearth-sync" messages (mpv sends script-messages to every connected client).
+func (p *Player) listen(sock string, done <-chan struct{}, on func([]string)) {
+	var c net.Conn
+	for i := 0; i < 50; i++ { // mpv creates the socket a moment after starting
+		var err error
+		if c, err = net.DialTimeout("unix", sock, time.Second); err == nil {
+			break
+		}
+		select {
+		case <-done:
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	if c == nil {
+		return
+	}
+	defer c.Close()
+	go func() { <-done; c.Close() }()
+	sc := bufio.NewScanner(c)
+	for sc.Scan() {
+		var ev struct {
+			Event string   `json:"event"`
+			Args  []string `json:"args"`
+		}
+		if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.Event == "client-message" && len(ev.Args) > 1 && ev.Args[0] == "hearth-sync" {
+			on(ev.Args[1:])
+		}
+	}
 }

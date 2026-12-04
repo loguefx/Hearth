@@ -31,6 +31,9 @@ type Commands struct {
 	Play      func(itemIDs []string, startSeconds float64, hasStart bool)
 	Playstate func(command string, seekSeconds float64) // Pause, Unpause, PlayPause, Stop, Seek, NextTrack, PreviousTrack
 	General   func(name string, args map[string]string) // SetVolume, VolumeUp, Mute, DisplayMessage…
+	// SyncPlay (watch together): group news and the server's timed commands.
+	SyncGroup   func(kind string, data json.RawMessage)                        // GroupJoined, PlayQueue, UserJoined, …
+	SyncCommand func(command string, when time.Time, pos float64, item string) // Unpause, Pause, Seek, Stop
 }
 
 // Remote keeps the session alive while Jellyfin is connected and Enabled() is true.
@@ -176,6 +179,24 @@ func (r *Remote) session(ctx context.Context) error {
 			}
 			if json.Unmarshal(m.Data, &d) == nil && r.Do.Playstate != nil {
 				r.Do.Playstate(d.Command, float64(d.SeekPositionTicks)/ticksPerSecond)
+			}
+		case "SyncPlayGroupUpdate":
+			var d struct {
+				Type string          `json:"Type"`
+				Data json.RawMessage `json:"Data"`
+			}
+			if json.Unmarshal(m.Data, &d) == nil && r.Do.SyncGroup != nil {
+				r.Do.SyncGroup(d.Type, d.Data)
+			}
+		case "SyncPlayCommand":
+			var d struct {
+				Command        string    `json:"Command"`
+				When           time.Time `json:"When"`
+				PositionTicks  int64     `json:"PositionTicks"`
+				PlaylistItemID string    `json:"PlaylistItemId"`
+			}
+			if json.Unmarshal(m.Data, &d) == nil && r.Do.SyncCommand != nil {
+				r.Do.SyncCommand(d.Command, d.When, float64(d.PositionTicks)/ticksPerSecond, d.PlaylistItemID)
 			}
 		case "GeneralCommand":
 			var d struct {

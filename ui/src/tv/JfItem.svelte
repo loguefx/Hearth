@@ -11,7 +11,7 @@
   // and for a show its seasons and episodes.
   import { api, type JfCard as Card, type JfItem } from '../lib/api';
   import { focusInitial } from '../lib/nav';
-  import { attempt, tintFrom, ui } from '../lib/store.svelte';
+  import { attempt, tintFrom, toast, ui } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
   import JfCard from './JfCard.svelte';
 
@@ -64,6 +64,12 @@
   function epLabel(c?: Card) {
     return c?.type === 'Episode' ? `S${c.season} E${c.episode}` : '';
   }
+  // Watch together (Jellyfin SyncPlay): friends join from Hearth or Jellyfin's own apps.
+  async function watchTogether(c: Card | undefined) {
+    if (c && (await attempt(api.togetherStart(c.id), "Couldn't start a watch party")))
+      toast('Watch party started', 'Others join from Hearth (Jellyfin → Watch parties) or the SyncPlay button in a Jellyfin app.', '👥');
+  }
+
   function play(c: Card | undefined, restart = false) {
     if (c) attempt(api.jfPlayFrom(c.id, restart), "Couldn't play this");
   }
@@ -121,6 +127,9 @@
               <Icon name="restart" size="1.375rem" /> Start over
             </button>
           {/if}
+          <button class="pill focusable big" data-nav data-nav-id="together" onclick={() => watchTogether(target)}>
+            <Icon name="cast" size="1.375rem" /> Watch together
+          </button>
         {/if}
       </div>
     </section>

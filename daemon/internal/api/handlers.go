@@ -594,6 +594,15 @@ func (s *Server) playJellyfinAt(id string, startAt float64, hasStart bool) error
 		extras.Skips = append(extras.Skips, player.Skip{Start: k.Start, End: k.End, Label: k.Label})
 	}
 	var onNext func()
+	// Watching together: the group decides when to pause, play and seek; no autoplay.
+	s.tg.mu.Lock()
+	group := s.tg.active && s.tg.item == it.ID
+	loading := group && s.tg.loading
+	s.tg.mu.Unlock()
+	var onMessage func([]string)
+	if group {
+		extras.Together, hasNext, onMessage = true, false, s.togetherAsk
+	}
 	if hasNext {
 		extras.Next = &player.Next{Title: nextEp.Name, Subtitle: fmt.Sprintf("S%d E%d", nextEp.SeasonNumber, nextEp.EpisodeNumber)}
 		onNext = func() {
@@ -608,6 +617,7 @@ func (s *Server) playJellyfinAt(id string, startAt float64, hasStart bool) error
 	s.peer.mu.Unlock()
 	return s.Player.Play(player.Request{
 		URL: s.Jellyfin.StreamURL(it.ID), Title: title, Start: start, Extras: extras, OnNext: onNext,
+		Paused: loading, OnMessage: onMessage,
 		OnMove: func(pos float64) {
 			// Remember it for a couple of minutes while the TV asks where to.
 			s.peer.mu.Lock()
@@ -618,6 +628,19 @@ func (s *Server) playJellyfinAt(id string, startAt float64, hasStart bool) error
 		Artwork:    func() string { c := toCard(it); return cmp.Or(c.Wide, c.Backdrop, c.Poster) }(),
 		OnProgress: func(pos, dur float64, paused bool) { _ = s.Jellyfin.Report(ctx, "progress", it.ID, pos, paused) },
 		OnStop: func(pos, dur float64) {
+			if group { // stopped here: leave the watch party (the others carry on)
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					s.tg.mu.Lock()
+					still := s.tg.active && s.tg.item == it.ID
+					s.tg.mu.Unlock()
+					if still && !s.Player.Playing() {
+						_ = s.Jellyfin.SyncLeave(ctx)
+						s.leftGroup()
+					}
+				}()
+			}
 			s.peer.mu.Lock()
 			if s.peer.jfPlaying == it.ID {
 				s.peer.jfPlaying = ""

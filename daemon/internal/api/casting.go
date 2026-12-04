@@ -39,7 +39,9 @@ func (s *Server) RunJellyfinRemote(ctx context.Context) {
 					s.notice("Couldn't play that", err.Error())
 				}
 			},
-			Playstate: func(cmd string, seek float64) { s.playerCommand(strings.ToLower(cmd), seek) },
+			Playstate:   func(cmd string, seek float64) { s.playerCommand(strings.ToLower(cmd), seek) },
+			SyncGroup:   s.togetherGroup,
+			SyncCommand: s.togetherCommand,
 			General: func(name string, args map[string]string) {
 				ctx := context.Background()
 				if s.Dev && name != "DisplayMessage" {
@@ -74,6 +76,27 @@ func (s *Server) RunJellyfinRemote(ctx context.Context) {
 func (s *Server) playerCommand(cmd string, seconds float64) {
 	if !s.Player.Playing() {
 		return
+	}
+	if s.inGroup() { // watching together: ask the group
+		n, _ := s.Player.Now()
+		switch cmd {
+		case "pause":
+			s.togetherAsk([]string{"pause"})
+			return
+		case "unpause", "play":
+			s.togetherAsk([]string{"unpause"})
+			return
+		case "playpause":
+			if n.Paused {
+				s.togetherAsk([]string{"unpause"})
+			} else {
+				s.togetherAsk([]string{"pause"})
+			}
+			return
+		case "seek":
+			s.togetherAsk([]string{"seek", strconv.FormatFloat(seconds, 'f', 2, 64)})
+			return
+		}
 	}
 	switch cmd {
 	case "pause":

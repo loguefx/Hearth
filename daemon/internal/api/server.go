@@ -63,6 +63,7 @@ type Server struct {
 
 	Peers *peers.Store // the other Hearth TVs in the house
 	peer  peerState
+	tg    together   // watch together (Jellyfin SyncPlay)
 	sb    standby    // instant-on standby state
 	setup setupState // phone setup (and its hotspot)
 
@@ -173,6 +174,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/system/power", s.power)
 	api.HandleFunc("GET /api/timezone", s.timezone)
 	api.HandleFunc("GET /api/system/slots", s.systemSlots)
+	api.HandleFunc("GET /api/together", s.togetherState)
+	api.HandleFunc("POST /api/together/start", s.togetherStart)
+	api.HandleFunc("POST /api/together/join", s.togetherJoin)
+	api.HandleFunc("POST /api/together/leave", s.togetherLeave)
 	api.HandleFunc("GET /api/peers", s.peerList)
 	api.HandleFunc("POST /api/peers/link/start", s.peerLinkStart)
 	api.HandleFunc("POST /api/peers/link/finish", s.peerLinkFinish)

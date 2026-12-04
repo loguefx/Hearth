@@ -364,6 +364,11 @@ export const api = {
   peersLinkStart: (url: string) => post<{ pairId: string }>('/api/peers/link/start', { url }),
   peersLinkFinish: (url: string, pairId: string, code: string) => post<{ id: string; name: string }>('/api/peers/link/finish', { url, pairId, code }),
   peersUnlink: (id: string) => post('/api/peers/unlink', { id }),
+  together: () =>
+    get<{ active: boolean; group: { GroupId: string; GroupName: string; Participants: string[] | null }; groups?: { GroupId: string; GroupName: string; State: string; Participants: string[] | null }[] }>('/api/together'),
+  togetherStart: (itemId: string) => post('/api/together/start', { itemId }),
+  togetherJoin: (groupId: string) => post('/api/together/join', { groupId }),
+  togetherLeave: () => post('/api/together/leave'),
   peersMove: (to: string) => post('/api/peers/move', { to }),
   setupStop: () => post('/api/setup/stop'),
   standbyState: () => get<{ standby: boolean; deepSleep: boolean }>('/api/standby'),

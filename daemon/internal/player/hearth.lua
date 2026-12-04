@@ -43,6 +43,7 @@ local upnext_dismissed = false -- Back pressed on the card: let the credits play
 local pause_info = false       -- the pause screen (details and cast) is up
 local pause_timer = nil
 local faces_up = {}            -- overlay ids showing cast photos
+local together_n = 0           -- how many are watching together (from hearthd)
 
 -- ---------- helpers ----------
 
@@ -333,6 +334,13 @@ local function render()
 
   if pause_info and not menu and not pending and not upnext then draw_pause_info(out) end
 
+  if extras.together and (visible or paused()) then
+    local label = together_n > 1 and ('Watching together · ' .. together_n) or 'Watching together'
+    local bw = 60 + #label * 15
+    shape(out, '000000', '60', '', function(a) rrect(a, X2 - bw, 60, X2, 116, 28) end)
+    text(out, 5, X2 - bw / 2, 88, 26, TEXT, label, '\\b1')
+  end
+
   if menu then draw_menu(out) end
 
   -- "Skip intro": a pill on the right, above where the progress bar sits.
@@ -387,11 +395,24 @@ end
 
 -- ---------- skipping ----------
 
+-- Watching together (Jellyfin SyncPlay): the viewer's pause, play and seek go to the group
+-- through hearthd, which applies them here and everywhere at the same moment.
+local function together(...) mp.commandv('script-message', 'hearth-sync', ...) end
+
+local function set_pause(p)
+  if extras.together then return together(p and 'pause' or 'unpause') end
+  mp.set_property_bool('pause', p)
+end
+
 local function commit()
   if not pending then return end
   local target = pending.base + pending.delta
   pending = nil
-  mp.commandv('seek', tostring(target), 'absolute+exact')
+  if extras.together then
+    together('seek', tostring(target))
+  else
+    mp.commandv('seek', tostring(target), 'absolute+exact')
+  end
   show()
 end
 
@@ -565,10 +586,19 @@ bind('ok', function()
   if upnext then return play_next() end
   local k = current_skip()
   if k then
+    if extras.together then return together('seek', tostring(k['end'])) end
     mp.commandv('seek', tostring(k['end']), 'absolute+exact')
     return
   end
-  mp.command('cycle pause')
+  set_pause(not paused())
+end)
+bind('playpause', function() set_pause(not paused()) end)
+bind('play', function() set_pause(false) end)
+bind('pause', function() set_pause(true) end)
+-- hearthd tells the overlay how many are watching together.
+mp.register_script_message('hearth-together', function(n)
+  together_n = tonumber(n) or 0
+  render()
 end)
 bind('back', function()
   if menu then return menu_key('back') end

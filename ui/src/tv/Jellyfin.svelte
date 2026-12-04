@@ -3,7 +3,7 @@
   // Jellyfin, browsed natively: Continue watching, Next up, and each library's newest.
   import { api, type JfCard as Card, type JfHome } from '../lib/api';
   import { focusInitial } from '../lib/nav';
-  import { appById, attempt, go, goHome, signOutApp, ui } from '../lib/store.svelte';
+  import { appById, attempt, go, goHome, signOutApp, toast, ui } from '../lib/store.svelte';
   import { connectJellyfin } from '../lib/jellyfin';
   import Icon from './Icon.svelte';
   import JfCard from './JfCard.svelte';
@@ -57,6 +57,23 @@
   function meta(c: Card) {
     return [c.subtitle, c.rating, c.minutes ? `${c.minutes} min` : ''].filter(Boolean);
   }
+
+  // Join a watch party: groups on this Jellyfin server (from Hearth or Jellyfin's apps).
+  async function parties() {
+    const t = await attempt(api.together(), "Couldn't reach Jellyfin");
+    if (!t) return;
+    if (t.active)
+      return (ui.menu = { title: `You're in ${t.group.GroupName}`, items: [{ label: 'Leave the watch party', danger: true, run: () => void attempt(api.togetherLeave()) }, { label: 'Cancel', run: () => {} }] });
+    const groups = t.groups ?? [];
+    if (!groups.length) return toast('No watch parties right now', 'Start one with “Watch together” on any film or episode.');
+    ui.menu = {
+      title: 'Join a watch party',
+      items: groups.map((g) => ({
+        label: `${g.GroupName}${g.Participants?.length ? ` · ${g.Participants.length} watching` : ''}`,
+        run: () => void attempt(api.togetherJoin(g.GroupId), "Couldn't join"),
+      })),
+    };
+  }
 </script>
 
 <div class="jf">
@@ -73,6 +90,7 @@
       {#each data?.libraries ?? [] as lib (lib.id)}
         <button class="tab focusable" data-nav data-nav-id={'jf-tab-' + lib.id} onclick={() => go({ name: 'jf-library', id: lib.id, title: lib.name })}>{lib.name}</button>
       {/each}
+      <button class="tab focusable" data-nav data-nav-id="jf-tab-parties" onclick={parties}>Watch parties</button>
       <button class="tab icon focusable" data-nav data-nav-id="jf-tab-search" onclick={() => go({ name: 'search' })} aria-label="Search"><Icon name="search" size="1.5rem" /></button>
       <button class="tab icon focusable" data-nav data-nav-id="jf-tab-more" onclick={more} aria-label="Options"><Icon name="gear" size="1.5rem" /></button>
     </nav>
