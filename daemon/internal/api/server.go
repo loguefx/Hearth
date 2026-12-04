@@ -109,6 +109,12 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/jellyfin/play", s.jfPlay)
 	api.HandleFunc("GET /api/jellyfin/image", s.jfImage)
 	api.HandleFunc("GET /api/jellyfin/home", s.jfHome)
+	api.HandleFunc("GET /api/featured", s.featured)
+	api.HandleFunc("POST /api/app/ready", func(w http.ResponseWriter, r *http.Request) {
+		s.Log.Info("app page ready")
+		s.Launcher.PageReady()
+		ok(w)
+	})
 	api.HandleFunc("GET /api/jellyfin/library", s.jfLibrary)
 	api.HandleFunc("GET /api/jellyfin/item", s.jfItem)
 	api.HandleFunc("GET /api/jellyfin/discover", s.jfDiscover)

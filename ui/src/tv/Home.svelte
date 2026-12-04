@@ -1,13 +1,48 @@
 <script lang="ts">
-  import { api, type AppInfo, type Tile } from '../lib/api';
+  import { api, type AppInfo, type Featured, type Tile } from '../lib/api';
+  import { averageColor, blur } from '../lib/blurhash';
   import { focus, focusInitial, intercept } from '../lib/nav';
-  import { appById, attempt, canSignOut, go, loadCatalog, loadContinue, openApp, showOpening, signOutApp, toast, ui } from '../lib/store.svelte';
+  import { appById, attempt, canSignOut, go, loadCatalog, loadContinue, openApp, showOpening, signOutApp, tintFrom, toast, ui } from '../lib/store.svelte';
   import AppTile from './AppTile.svelte';
   import ContinueTile from './ContinueTile.svelte';
   import Icon from './Icon.svelte';
 
-  let hero = $state<Tile | null>(null);
+  let hero = $state<Tile | null>(null); // a focused Continue-watching tile
   let heroOpen = $state(true);
+  // The banner: things from Jellyfin, rotating while nothing below is focused.
+  let featured = $state<Featured[]>([]);
+  let fi = $state(0);
+  let inBanner = $state(false); // focus is on the banner's buttons: hold still
+  let badLogos = $state(new Set<string>());
+  const feat = $derived(!hero && featured.length ? featured[fi % featured.length] : null);
+  const reasonLabel = { resume: 'Continue watching', next: 'Up next', new: 'New' } as const;
+
+  $effect(() => {
+    void ui.played; // refresh after playback, so "resume" and "up next" are current
+    api.featured().then((f) => (featured = f)).catch(() => {});
+  });
+  $effect(() => {
+    if (featured.length < 2 || hero || inBanner || document.documentElement.dataset.motion === 'reduced') return;
+    const t = setInterval(() => (fi = (fi + 1) % featured.length), 9000);
+    return () => clearInterval(t);
+  });
+
+  // "Match artwork": highlights follow what the banner shows.
+  $effect(() => {
+    void ui.state?.settings.artTint;
+    tintFrom(hero ? hero.color : feat ? averageColor(feat.backdropHash) : null);
+  });
+
+  function featMeta(f: Featured) {
+    return [f.type === 'Episode' ? f.subtitle : f.year ? String(f.year) : f.subtitle, f.rating, f.minutes && f.type !== 'Series' ? `${f.minutes} min` : ''].filter(Boolean);
+  }
+  function playFeatured(f: Featured) {
+    if (f.type === 'Series') return go({ name: 'jf-item', id: f.id });
+    attempt(api.jfPlayFrom(f.id, false), "Couldn't play this");
+  }
+  function leaveContinue() {
+    hero = null;
+  }
   let now = $state(new Date());
   let greetingVisible = $state(true);
   let moving = $state<string | null>(null);
@@ -27,10 +62,10 @@
     };
   });
 
-  // Keep the hero pointed at a real tile.
+  // Keep the hero pointed at a real tile (or, with no banner, the first one).
   $effect(() => {
-    if (!hero && ui.continue.length) hero = ui.continue[0];
-    if (hero && !ui.continue.find((t) => t.id === hero!.id)) hero = ui.continue[0] ?? null;
+    if (!hero && !featured.length && ui.continue.length) hero = ui.continue[0];
+    if (hero && !ui.continue.find((t) => t.id === hero!.id)) hero = null;
   });
 
 
@@ -116,11 +151,17 @@
   });
 </script>
 
-<div class="home" class:collapsed={!heroOpen || !hero}>
+<div class="home" class:collapsed={!heroOpen || (!hero && !feat)}>
   {#if hero}
     {#key hero.id}
       <div class="backdrop" style="--c: {hero.color}">
         {#if hero.artwork}<img src={hero.artwork} alt="" />{/if}
+      </div>
+    {/key}
+  {:else if feat}
+    {#key feat.id}
+      <div class="backdrop wide" style="--c: transparent">
+        <img src={feat.backdrop} alt="" use:blur={feat.backdropHash} />
       </div>
     {/key}
   {/if}
@@ -128,17 +169,44 @@
   <header class="top" data-nav-row>
     <span class="greeting" class:hidden={!greetingVisible}>{greeting}</span>
     <span class="spacer"></span>
-    <button class="icon focusable" data-nav data-nav-id="top-search" onclick={() => go({ name: 'search' })} onfocus={() => (heroOpen = true)}>
+    <button class="icon focusable" data-nav data-nav-id="top-search" onclick={() => go({ name: 'search' })} onfocus={() => ((heroOpen = true), leaveContinue())}>
       <Icon name="search" size="1.5rem" /><span>Search</span>
     </button>
-    <button class="icon focusable" data-nav data-nav-id="top-settings" onclick={() => go({ name: 'settings' })} onfocus={() => (heroOpen = true)}>
+    <button class="icon focusable" data-nav data-nav-id="top-settings" onclick={() => go({ name: 'settings' })} onfocus={() => ((heroOpen = true), leaveContinue())}>
       <Icon name="gear" size="1.5rem" /><span>Settings</span>
     </button>
     <span class="clock">{clock}</span>
   </header>
 
-  <section class="hero" aria-live="polite">
-    {#if hero}
+  <section class="hero" class:banner={!hero && feat} aria-live="polite">
+    {#if !hero && feat}
+      {#key feat.id}
+        <div class="feat">
+          <p class="reason">{reasonLabel[feat.reason]}</p>
+          {#if feat.logo && !badLogos.has(feat.logo)}
+            <img class="logo" src={feat.logo} alt={feat.title} onerror={() => (badLogos = new Set([...badLogos, feat!.logo!]))} />
+            {#if feat.type === 'Episode'}<p class="ep">{feat.title}</p>{/if}
+          {:else}
+            <h1>{feat.type === 'Episode' && feat.subtitle ? feat.subtitle.split(' · ')[0] : feat.title}</h1>
+            {#if feat.type === 'Episode'}<p class="ep">{feat.title}</p>{/if}
+          {/if}
+          <p class="meta">{#each featMeta(feat) as m}<span>{m}</span>{/each}</p>
+          {#if feat.overview}<p class="overview">{feat.overview}</p>{/if}
+        </div>
+      {/key}
+      <div class="actions" data-nav-row onfocusin={() => (inBanner = true)} onfocusout={() => (inBanner = false)}>
+        <button class="pill primary focusable" data-nav data-nav-entry data-nav-id="hero-play" onclick={() => playFeatured(feat)}>
+          <Icon name="play" size="1.25rem" />
+          {feat.type === 'Series' ? 'Watch' : feat.reason === 'resume' ? 'Resume' : 'Play'}
+        </button>
+        <button class="pill focusable" data-nav data-nav-id="hero-info" onclick={() => go({ name: 'jf-item', id: feat.id })}>More info</button>
+        {#if featured.length > 1}
+          <span class="dots" aria-hidden="true">
+            {#each featured as f, i (f.id)}<span class:on={i === fi % featured.length}></span>{/each}
+          </span>
+        {/if}
+      </div>
+    {:else if hero}
       <h1>{hero.title}</h1>
       <p class="meta">
         {#if hero.subtitle}<span>{hero.subtitle}</span>{/if}
@@ -151,7 +219,7 @@
   <div class="rows">
     <section class="row">
       <h2 class="row-title">Apps</h2>
-      <div class="track" data-nav-row data-nav-track>
+      <div class="track" data-nav-row data-nav-track onfocusin={leaveContinue}>
         {#if ui.installed.length === 0}
           <button class="first focusable lift" data-nav data-nav-default data-nav-id="store-first" onclick={() => go({ name: 'store' })}>
             <Icon name="plus" size="2rem" /> Get your first apps
@@ -226,6 +294,24 @@
     mask-composite: intersect;
     opacity: 0.9;
   }
+  /* The banner's backdrop fills the width and fades into the page. */
+  .backdrop.wide {
+    height: 82vh;
+    background: none;
+  }
+  .backdrop.wide img {
+    width: 100%;
+    mask-image: linear-gradient(to right, rgb(0 0 0 / 0.35), #000 55%), linear-gradient(to top, transparent, #000 45%);
+    opacity: 1;
+  }
+  .backdrop.wide::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(180deg, color-mix(in srgb, var(--bg) 75%, transparent) 0%, transparent 22%),
+      linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 70%, transparent) 35%, transparent 65%);
+  }
   .collapsed .backdrop {
     opacity: 0;
   }
@@ -271,6 +357,7 @@
     background: var(--text);
   }
   .clock {
+    text-shadow: 0 0.125rem 0.75rem rgb(0 0 0 / 0.5);
     font-size: 1.5rem;
     font-weight: 500;
     color: var(--text-dim);
@@ -289,6 +376,80 @@
       height calc(var(--dur) * 1.4) var(--ease),
       opacity var(--dur) var(--ease);
     max-width: 70rem;
+  }
+  .hero.banner {
+    height: 27rem;
+    gap: 1.25rem;
+  }
+  .feat {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    animation: rise calc(var(--dur) * 3) var(--ease) both;
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(0.75rem);
+    }
+  }
+  .reason {
+    margin: 0;
+    font-size: 1.125rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .feat .logo {
+    max-width: 30rem;
+    max-height: 8rem;
+    object-fit: contain;
+    object-position: left bottom;
+    filter: drop-shadow(0 0.25rem 1.5rem rgb(0 0 0 / 0.5));
+  }
+  .ep {
+    margin: 0;
+    font-size: 1.75rem;
+    font-weight: 600;
+  }
+  .overview {
+    margin: 0;
+    max-width: 48rem;
+    font-size: 1.375rem;
+    line-height: 1.45;
+    color: var(--text-dim);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin-top: 0.5rem;
+  }
+  .dots {
+    display: flex;
+    gap: 0.5rem;
+    margin-left: 1.5rem;
+  }
+  .dots span {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 999px;
+    background: var(--text-dim);
+    opacity: 0.45;
+    transition:
+      width var(--dur) var(--ease),
+      opacity var(--dur) var(--ease);
+  }
+  .dots span.on {
+    width: 1.5rem;
+    opacity: 1;
+    background: var(--text);
   }
   .collapsed .hero {
     height: 0;

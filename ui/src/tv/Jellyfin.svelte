@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { blur } from '../lib/blurhash';
   // Jellyfin, browsed natively: Continue watching, Next up, and each library's newest.
   import { api, type JfCard as Card, type JfHome } from '../lib/api';
   import { focusInitial } from '../lib/nav';
@@ -61,7 +62,7 @@
 <div class="jf">
   {#if hero?.backdrop}
     {#key hero.id}
-      <div class="backdrop"><img src={hero.backdrop} alt="" /></div>
+      <div class="backdrop"><img src={hero.backdrop} alt="" use:blur={hero.backdropHash} /></div>
     {/key}
   {/if}
 

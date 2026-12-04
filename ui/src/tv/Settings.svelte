@@ -47,6 +47,24 @@
   });
 
   // --- display ---
+  const accentNames: Record<string, string> = { '': 'Blue (default)', blue: 'Blue', violet: 'Violet', rose: 'Rose', amber: 'Amber', green: 'Green', teal: 'Teal' };
+  function pickAccent() {
+    const cur = s?.accent || '';
+    ui.menu = {
+      title: 'Accent colour',
+      items: (['', 'violet', 'rose', 'amber', 'green', 'teal'] as const).map((a) => ({
+        label: (a === cur ? '✓  ' : '') + (a ? accentNames[a] : 'Blue'),
+        run: () => set({ accent: a }),
+      })),
+    };
+  }
+  function pickSaver() {
+    const cur = s?.screensaver ?? 5;
+    ui.menu = {
+      title: 'Start the screensaver after',
+      items: [2, 5, 10, 15, 30, 0].map((m) => ({ label: (m === cur ? '✓  ' : '') + (m ? `${m} minutes` : 'Never'), run: () => set({ screensaver: m }) })),
+    };
+  }
   const dispValue = $derived.by(() => {
     if (!disp) return '…';
     const cur = disp.modes.find((m) => m.current)?.label ?? '';
@@ -236,6 +254,9 @@
 
       {#if current === 'display'}
         <SettingRow navId="first-display" label="Theme" value={s.theme === 'dark' ? 'Dark' : 'Light'} onclick={() => set({ theme: s.theme === 'dark' ? 'light' : 'dark' })} />
+        <SettingRow label="Accent colour" value={accentNames[s.accent || '']} detail="The colour of highlights, progress bars and buttons." onclick={pickAccent} />
+        <SettingRow label="Match artwork" detail="Highlights take on the colours of what's on screen." toggle={s.artTint} onclick={() => set({ artTint: !s.artTint })} />
+        <SettingRow label="Screensaver" value={s.screensaver ? `After ${s.screensaver} min` : 'Off'} detail="Artwork from your library and the time, when nothing has been pressed for a while. Protects OLED screens." onclick={pickSaver} />
         <SettingRow label="Reduce motion" detail="Simple fades instead of zooms and slides. Turns on automatically on slower hardware." toggle={s.reduceMotion} onclick={() => set({ reduceMotion: !s.reduceMotion })} />
         <SettingRow label="Navigation sound" detail="A soft click when moving between items." toggle={s.navSound} onclick={() => set({ navSound: !s.navSound })} />
         <SettingRow label="Resolution" value={ui.state.mode === 'sway' ? dispValue : 'Managed by your desktop'} detail={ui.state.mode === 'sway' ? (disp?.screen ? `Connected to ${disp.screen}.` : 'Automatic uses the best mode your TV offers.') : undefined} onclick={ui.state.mode === 'sway' ? pickResolution : undefined} />

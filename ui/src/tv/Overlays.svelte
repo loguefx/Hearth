@@ -31,6 +31,12 @@
 
   $effect(() =>
     onBack(() => {
+      if (ui.opening) {
+        // Cancel: Home tells hearthd, so the app won't jump in front when it's ready.
+        ui.opening = null;
+        api.home().catch(() => {});
+        return true;
+      }
       if (ui.prompt) {
         ui.prompt = null;
       } else if (ui.menu) {
@@ -69,6 +75,7 @@
   <div class="opening" style="--c: {ui.opening.color}; --ink: {ui.opening.ink}">
     <div class="opening-mark">{ui.opening.name}</div>
     <div class="opening-dots"><span></span><span></span><span></span></div>
+    <p class="opening-slow">Taking longer than usual… Press Back to return to Home.</p>
   </div>
 {/if}
 
@@ -447,6 +454,21 @@
     from {
       transform: scale(0.92);
       opacity: 0;
+    }
+  }
+  /* Appears only if the app is still starting after 10 seconds. */
+  .opening-slow {
+    margin: 0;
+    font-size: 1.375rem;
+    color: var(--text-dim);
+    animation: opening-slow 400ms var(--ease) 10s both;
+  }
+  @keyframes opening-slow {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
     }
   }
   .opening-dots {

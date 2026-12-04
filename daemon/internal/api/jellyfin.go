@@ -33,6 +33,11 @@ type jfCard struct {
 	Season   int     `json:"season,omitempty"`
 	Episode  int     `json:"episode,omitempty"`
 	SeriesID string  `json:"seriesId,omitempty"`
+	Logo     string  `json:"logo,omitempty"` // the title as artwork, when the library has one
+	// Blurhashes of poster / wide / backdrop: soft previews shown while the images load.
+	PosterHash   string `json:"posterHash,omitempty"`
+	WideHash     string `json:"wideHash,omitempty"`
+	BackdropHash string `json:"backdropHash,omitempty"`
 }
 
 func jfImg(id, typ, tag string, width int) string {
@@ -59,9 +64,9 @@ func toCard(it jellyfin.Item) jfCard {
 			c.Subtitle = it.SeriesName + " · " + c.Subtitle
 		}
 		// Episode stills are wide; fall back to the show's art.
-		c.Wide = jfImg(it.ID, "Primary", it.ImageTags["Primary"], 640)
+		c.Wide, c.WideHash = jfImg(it.ID, "Primary", it.ImageTags["Primary"], 640), it.BlurHash("Primary", it.ImageTags["Primary"])
 		if it.SeriesID != "" {
-			c.Poster = jfImg(it.SeriesID, "Primary", it.SeriesPrimaryTag, 400)
+			c.Poster, c.PosterHash = jfImg(it.SeriesID, "Primary", it.SeriesPrimaryTag, 400), it.BlurHash("Primary", it.SeriesPrimaryTag)
 		}
 	case "Series":
 		if it.ChildCount > 0 {
@@ -70,20 +75,24 @@ func toCard(it jellyfin.Item) jfCard {
 				c.Subtitle = "1 season"
 			}
 		}
-		c.Poster = jfImg(it.ID, "Primary", it.ImageTags["Primary"], 400)
+		c.Poster, c.PosterHash = jfImg(it.ID, "Primary", it.ImageTags["Primary"], 400), it.BlurHash("Primary", it.ImageTags["Primary"])
 	default:
 		if it.ProductionYear > 0 {
 			c.Subtitle = strconv.Itoa(it.ProductionYear)
 		}
-		c.Poster = jfImg(it.ID, "Primary", it.ImageTags["Primary"], 400)
+		c.Poster, c.PosterHash = jfImg(it.ID, "Primary", it.ImageTags["Primary"], 400), it.BlurHash("Primary", it.ImageTags["Primary"])
 	}
 	if id, typ, tag := it.Backdrop(); id != "" {
+		h := it.BlurHash(typ, tag)
 		if typ != "Primary" || it.Type == "Episode" { // never stretch a poster across the screen
-			c.Backdrop = jfImg(id, typ, tag, 1920)
+			c.Backdrop, c.BackdropHash = jfImg(id, typ, tag, 1920), h
 		}
 		if c.Wide == "" {
-			c.Wide = jfImg(id, typ, tag, 640)
+			c.Wide, c.WideHash = jfImg(id, typ, tag, 640), h
 		}
+	}
+	if id, tag := it.Logo(); id != "" && tag != "" {
+		c.Logo = jfImg(id, "Logo", tag, 800)
 	}
 	return c
 }
@@ -208,4 +217,51 @@ func (s *Server) jfDiscover(w http.ResponseWriter, r *http.Request) {
 		servers = []jellyfin.Server{}
 	}
 	writeJSON(w, servers)
+}
+
+// featured: a handful of things worth watching for the Home screen's banner: what you're in
+// the middle of, the next episodes of your shows, then what's new. Only items with a
+// backdrop, one per show.
+func (s *Server) featured(w http.ResponseWriter, r *http.Request) {
+	type feat struct {
+		jfCard
+		Reason string `json:"reason"` // resume | next | new
+	}
+	out := []feat{}
+	if !s.Jellyfin.Connected() {
+		writeJSON(w, out)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	seen := map[string]bool{}
+	add := func(items []jellyfin.Item, reason string, limit int) {
+		n := 0
+		for _, it := range items {
+			c := toCard(it)
+			key := c.ID
+			if c.SeriesID != "" {
+				key = c.SeriesID
+			}
+			if c.Backdrop == "" || seen[key] || n >= limit || len(out) >= 8 {
+				continue
+			}
+			seen[key] = true
+			out = append(out, feat{c, reason})
+			n++
+		}
+	}
+	resume, _ := s.Jellyfin.Resume(ctx)
+	add(resume, "resume", 2)
+	next, _ := s.Jellyfin.NextUp(ctx)
+	add(next, "next", 2)
+	if libs, err := s.Jellyfin.Libraries(ctx); err == nil {
+		for _, l := range libs {
+			if l.CollectionType == "movies" || l.CollectionType == "tvshows" {
+				latest, _ := s.Jellyfin.Latest(ctx, l.ID)
+				add(latest, "new", 3)
+			}
+		}
+	}
+	writeJSON(w, out)
 }

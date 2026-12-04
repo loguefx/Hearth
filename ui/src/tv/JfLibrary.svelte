@@ -1,14 +1,24 @@
+<script module lang="ts">
+  import type { JfCard as CachedCard } from '../lib/api';
+  // Pages already loaded, so Back from title 300 returns to title 300, not the top.
+  const cache = new Map<string, { items: CachedCard[]; total: number; at: number }>();
+</script>
+
 <script lang="ts">
   // Every movie or show in one Jellyfin library, A–Z, loading more as you scroll down.
+  import { untrack } from 'svelte';
   import { api, type JfCard as Card } from '../lib/api';
   import { focusInitial } from '../lib/nav';
   import { attempt, go, ui } from '../lib/store.svelte';
   import JfCard from './JfCard.svelte';
 
   let { id, title }: { id: string; title: string } = $props();
-  let items = $state<Card[]>([]);
-  let total = $state(-1);
+  const cached = cache.get(untrack(() => id));
+  const fresh = cached && Date.now() - cached.at < 10 * 60_000;
+  let items = $state<Card[]>(fresh ? cached.items : []);
+  let total = $state(fresh ? cached.total : -1);
   let loading = false;
+  if (fresh) setTimeout(() => focusInitial(ui.focusId), 30);
 
   async function more() {
     if (loading || (total >= 0 && items.length >= total)) return;
@@ -19,9 +29,10 @@
     const first = !items.length;
     items = [...items, ...r.items];
     total = r.total;
+    cache.set(id, { items, total, at: Date.now() });
     if (first) setTimeout(() => focusInitial(ui.focusId), 30);
   }
-  more();
+  if (!fresh) more();
 
   function focused(i: number) {
     // Load the next page while there are still two rows to go.

@@ -35,6 +35,9 @@ type Launcher struct {
 	// Shown is called once a newly opened app's window is up and in front (sway mode).
 	Shown func(id string)
 
+	// ready receives "the page has drawn" from the companion extension while an app opens.
+	ready chan struct{}
+
 	mu      sync.Mutex
 	running map[string]*proc // app id -> process
 	lru     []string         // most recent last
@@ -53,6 +56,7 @@ func New(log *slog.Logger, mode, dataDir, extDir string) *Launcher {
 		profiles:   filepath.Join(dataDir, "profiles"),
 		extDir:     extDir,
 		running:    map[string]*proc{},
+		ready:      make(chan struct{}, 1),
 		MaxRunning: func() int { return 2 },
 	}
 	l.browser, l.browserIsChromium = findBrowser()
@@ -132,7 +136,10 @@ func (l *Launcher) Open(app catalog.App, url string) error {
 	if l.Mode == "sway" {
 		// Hearth's "Opening…" splash stays up until the app has drawn its window, instead
 		// of an empty screen while the browser starts.
-		go l.place(app.ID, cmd, seq)
+		// Web apps with the companion extension say when their page has drawn; wait for
+		// that, so the TV goes from Hearth's splash straight to the app, never a blank page.
+		waitReady := len(app.Command) == 0 && l.browserIsChromium && l.extDir != ""
+		go l.place(app.ID, cmd, seq, waitReady)
 	}
 	go func(id string, c *exec.Cmd) {
 		_ = c.Wait()
@@ -347,9 +354,13 @@ func (l *Launcher) evict() {
 
 // place waits for the app's first window, moves it to the app's own workspace and, unless
 // something else was opened (or Home pressed) meanwhile, brings it to the front.
-func (l *Launcher) place(id string, cmd *exec.Cmd, seq int) {
+func (l *Launcher) place(id string, cmd *exec.Cmd, seq int, waitReady bool) {
 	pgid := cmd.Process.Pid // Setpgid: every process the app starts is in this group
 	ws := "workspace app-" + id
+	select { // forget a signal left over from an earlier app
+	case <-l.ready:
+	default:
+	}
 	deadline := time.Now().Add(25 * time.Second)
 	for time.Now().Before(deadline) {
 		l.mu.Lock()
@@ -363,18 +374,30 @@ func (l *Launcher) place(id string, cmd *exec.Cmd, seq int) {
 			l.mu.Lock()
 			front := l.seq == seq
 			l.mu.Unlock()
-			if front {
+			if front && !waitReady {
 				move += "; " + ws
 			}
 			if err := l.swaymsg(move); err != nil {
 				l.log.Warn("placing window", "app", id, "err", err)
+			}
+			if front && waitReady {
+				select {
+				case <-l.ready:
+				case <-time.After(8 * time.Second): // a slow site, or no extension: show it anyway
+				}
+				l.mu.Lock()
+				front = l.seq == seq && l.running[id] != nil && l.running[id].cmd == cmd
+				l.mu.Unlock()
+				if front {
+					_ = l.swaymsg(ws)
+				}
 			}
 			if front && l.Shown != nil {
 				l.Shown(id)
 			}
 			return
 		}
-		time.Sleep(120 * time.Millisecond)
+		time.Sleep(40 * time.Millisecond)
 	}
 	l.mu.Lock()
 	front := l.seq == seq
@@ -384,6 +407,15 @@ func (l *Launcher) place(id string, cmd *exec.Cmd, seq int) {
 		if l.Shown != nil {
 			l.Shown(id)
 		}
+	}
+}
+
+// PageReady: the companion extension says the app's page has loaded and drawn.
+func (l *Launcher) PageReady() {
+	l.log.Debug("page ready")
+	select {
+	case l.ready <- struct{}{}:
+	default:
 	}
 }
 

@@ -16,6 +16,9 @@ export interface Settings {
   language: string;
   tvName: string;
   theme: 'dark' | 'light';
+  accent: '' | 'blue' | 'violet' | 'rose' | 'amber' | 'green' | 'teal';
+  artTint: boolean;
+  screensaver: number; // minutes, 0 = off
   reduceMotion: boolean;
   navSound: boolean;
   installed: string[];
@@ -213,6 +216,15 @@ export interface JfCard {
   season?: number;
   episode?: number;
   seriesId?: string;
+  logo?: string;
+  posterHash?: string;
+  wideHash?: string;
+  backdropHash?: string;
+}
+
+/** A Home banner item: something to resume, the next episode, or something new. */
+export interface Featured extends JfCard {
+  reason: 'resume' | 'next' | 'new';
 }
 
 export interface JfHome {
@@ -298,6 +310,7 @@ export const api = {
   pairFinish: (id: string, code: string) =>
     post('/api/pair/finish', { id, code, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
   jfHome: () => get<JfHome>('/api/jellyfin/home'),
+  featured: () => get<Featured[]>('/api/featured'),
   jfLibrary: (id: string, start = 0) =>
     get<{ items: JfCard[]; total: number }>(`/api/jellyfin/library?id=${encodeURIComponent(id)}&start=${start}`),
   jfItem: (id: string, season?: string) =>

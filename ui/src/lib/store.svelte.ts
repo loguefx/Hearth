@@ -56,6 +56,8 @@ export const ui = $state({
   played: 0,
   // The "Opening Netflix" splash shown while an app's window starts.
   opening: null as AppInfo | null,
+  /** Bumped by remote, phone and playback events: someone is using the TV (screensaver). */
+  activity: 0,
   /** A screen with its own on-screen keyboard (Search) takes text typed on the phone. */
   textTarget: null as ((text: string) => void) | null,
 });
@@ -152,6 +154,8 @@ export function applyLook() {
   if (!s) return;
   const html = document.documentElement;
   html.dataset.theme = s.theme;
+  html.dataset.accent = s.accent || '';
+  if (!s.artTint) html.style.removeProperty('--accent');
   html.dataset.motion = s.reduceMotion ? 'reduced' : 'full';
   setNavSound(s.navSound);
 }
@@ -220,6 +224,7 @@ export function connectEvents() {
   es.onerror = () => (ui.connected = false);
   es.onmessage = (m) => {
     const ev = JSON.parse(m.data) as { type: string; data: any };
+    if (['key', 'text', 'home', 'launched', 'played', 'pair', 'paired', 'cast', 'notice', 'quickpanel'].includes(ev.type)) ui.activity++;
     switch (ev.type) {
       case 'launched':
         // The app is in front now; drop the splash once it's out of sight.
@@ -308,4 +313,25 @@ export async function refreshAll() {
   setTimeout(() => {
     if (document.activeElement === document.body) focusInitial(ui.focusId);
   }, 60);
+}
+
+/**
+ * "Match artwork": tint the accent from the picture in view (a hex colour or an [r,g,b]),
+ * kept bright enough to read. Does nothing unless the setting is on.
+ */
+export function tintFrom(c: string | [number, number, number] | null | undefined) {
+  const html = document.documentElement;
+  if (!ui.state?.settings.artTint) return;
+  let rgb = Array.isArray(c) ? c : null;
+  if (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)) rgb = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as [number, number, number];
+  if (!rgb) return html.style.removeProperty('--accent');
+  // To HSL, then clamp saturation and lightness so it reads on the theme's background.
+  const [r, g, b] = rgb.map((v) => v / 255);
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = Math.round(h * 60 + 360) % 360;
+  const sat = d ? d / (1 - Math.abs(mx + mn - 1)) : 0;
+  const light = ui.state.settings.theme === 'light';
+  html.style.setProperty('--accent', `hsl(${h} ${Math.round(Math.max(sat, 0.55) * 100)}% ${light ? 40 : 68}%)`);
 }

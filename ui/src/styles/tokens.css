@@ -40,6 +40,20 @@
   color-scheme: light;
 }
 
+/* Accent colours (Settings → Display). Each has a darker shade for the light theme. */
+[data-accent='blue'] { --accent: #7aa2ff; }
+[data-accent='violet'] { --accent: #b18cff; }
+[data-accent='rose'] { --accent: #ff7aa8; }
+[data-accent='amber'] { --accent: #ffb547; }
+[data-accent='green'] { --accent: #5fd68e; }
+[data-accent='teal'] { --accent: #4fd1d9; }
+[data-theme='light'][data-accent='blue'] { --accent: #2f5fe0; }
+[data-theme='light'][data-accent='violet'] { --accent: #7a4fe0; }
+[data-theme='light'][data-accent='rose'] { --accent: #d63c72; }
+[data-theme='light'][data-accent='amber'] { --accent: #b86e00; }
+[data-theme='light'][data-accent='green'] { --accent: #1f8f4e; }
+[data-theme='light'][data-accent='teal'] { --accent: #0f8a92; }
+
 [data-motion='reduced'] {
   --dur: 0ms;
   --focus-scale: 1;

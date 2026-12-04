@@ -50,7 +50,10 @@ type Settings struct {
 	SetupDone      bool     `json:"setupDone"`
 	Language       string   `json:"language"`
 	TVName         string   `json:"tvName"`
-	Theme          string   `json:"theme"` // dark | light
+	Theme          string   `json:"theme"`       // dark | light
+	Accent         string   `json:"accent"`      // "" (the theme's own) | blue | violet | rose | amber | green | teal
+	ArtTint        bool     `json:"artTint"`     // tint the accent from the artwork in view
+	Screensaver    int      `json:"screensaver"` // minutes idle before it starts; 0 = never
 	ReduceMotion   bool     `json:"reduceMotion"`
 	NavSound       bool     `json:"navSound"`
 	Installed      []string `json:"installed"` // app ids in Home order
@@ -74,6 +77,7 @@ func Defaults() Settings {
 		Language:       "en-US",
 		TVName:         "Living Room",
 		Theme:          "dark",
+		Screensaver:    5,
 		Installed:      []string{},
 		Hidden:         []string{},
 		Sources:        []string{},

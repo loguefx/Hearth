@@ -24,6 +24,14 @@
     (document.head || document.documentElement).appendChild(css);
   }
   const send = (msg) => { try { chrome.runtime.sendMessage(msg); } catch (_) {} };
+
+  // Tell Hearth when the page has loaded and had a moment to draw: it keeps its "Opening…"
+  // splash in front until then, so the TV never shows a blank page.
+  if (window.top === window) {
+    const ready = () => setTimeout(() => send({ type: 'ready' }), 350);
+    if (document.readyState === 'complete') ready();
+    else addEventListener('load', ready, { once: true });
+  }
   const text = (sel) => document.querySelector(sel)?.textContent?.trim() || '';
 
   // Per-service adapters. Each returns {title, subtitle, url, showUrl, exact} or null.

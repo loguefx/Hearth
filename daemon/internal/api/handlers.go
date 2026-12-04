@@ -81,6 +81,10 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		if st.Theme != "light" {
 			st.Theme = "dark"
 		}
+		if !slices.Contains([]string{"", "blue", "violet", "rose", "amber", "green", "teal"}, st.Accent) {
+			st.Accent = ""
+		}
+		st.Screensaver = max(0, min(st.Screensaver, 60))
 		if !slices.Contains([]string{"ask", "allow", "block"}, st.Casting.Guests) {
 			st.Casting.Guests = "ask"
 		}
@@ -650,7 +654,7 @@ var safeID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 func (s *Server) jfImage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	id, typ := q.Get("id"), q.Get("type")
-	if !safeID.MatchString(id) || !slices.Contains([]string{"Backdrop", "Thumb", "Primary"}, typ) {
+	if !safeID.MatchString(id) || !slices.Contains([]string{"Backdrop", "Thumb", "Primary", "Logo"}, typ) {
 		http.NotFound(w, r)
 		return
 	}

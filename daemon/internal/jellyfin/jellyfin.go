@@ -44,16 +44,31 @@ type Item struct {
 	ParentThumbID     string            `json:"ParentThumbItemId"`
 	ParentThumbTag    string            `json:"ParentThumbImageTag"`
 	SeriesPrimaryTag  string            `json:"SeriesPrimaryImageTag"`
-	Overview          string            `json:"Overview"`
-	OfficialRating    string            `json:"OfficialRating"`
-	CommunityRating   float64           `json:"CommunityRating"`
-	ChildCount        int               `json:"ChildCount"`
-	SeasonID          string            `json:"SeasonId"`
-	UserData          struct {
+	ParentLogoID      string            `json:"ParentLogoItemId"`
+	ParentLogoTag     string            `json:"ParentLogoImageTag"`
+	// Image type → tag → blurhash (a tiny blurred preview shown while the image loads).
+	BlurHashes      map[string]map[string]string `json:"ImageBlurHashes"`
+	Overview        string                       `json:"Overview"`
+	OfficialRating  string                       `json:"OfficialRating"`
+	CommunityRating float64                      `json:"CommunityRating"`
+	ChildCount      int                          `json:"ChildCount"`
+	SeasonID        string                       `json:"SeasonId"`
+	UserData        struct {
 		PlaybackPositionTicks int64     `json:"PlaybackPositionTicks"`
 		LastPlayedDate        time.Time `json:"LastPlayedDate"`
 		Played                bool      `json:"Played"`
 	} `json:"UserData"`
+}
+
+// BlurHash of the image with this type and tag ("" when unknown).
+func (it Item) BlurHash(typ, tag string) string { return it.BlurHashes[typ][tag] }
+
+// Logo returns (itemID, tag) of the title logo, the show's for an episode.
+func (it Item) Logo() (string, string) {
+	if t := it.ImageTags["Logo"]; t != "" {
+		return it.ID, t
+	}
+	return it.ParentLogoID, it.ParentLogoTag
 }
 
 func (it Item) Position() float64 { return float64(it.UserData.PlaybackPositionTicks) / ticksPerSecond }
@@ -178,7 +193,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	return nil
 }
 
-const fields = "&Fields=ParentId&EnableImageTypes=Primary,Backdrop,Thumb&ImageTypeLimit=1"
+const fields = "&Fields=ParentId&EnableImageTypes=Primary,Backdrop,Thumb,Logo&ImageTypeLimit=1"
 const detailFields = "&Fields=ParentId,Overview,ChildCount&EnableImageTypes=Primary,Backdrop,Thumb&ImageTypeLimit=1"
 
 func (c *Client) uid() string { return c.settings.Get().Jellyfin.UserID }

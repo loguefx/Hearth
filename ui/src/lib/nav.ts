@@ -2,6 +2,7 @@
 //
 // Mark focusable things with `data-nav` (and class "focusable"). Group a horizontal row
 // with `data-nav-row` so moving up/down returns to the item you last had in that row.
+// A row's `data-nav-entry` item is where focus lands the first time the row is entered.
 // Rows that are stacked into a grid (the on-screen keyboard) add `data-nav-grid`: up/down
 // then goes straight to whatever is above/below, not to the last-used item.
 // A modal adds `data-nav-scope` so focus can't leave it. Long-pressing OK dispatches a
@@ -80,9 +81,31 @@ export function focusInitial(id?: string) {
   if (el) focus(el);
 }
 
+// Holding an arrow: moves start slow and speed up the longer it's held (like Fire TV), and
+// scrolling jumps instead of animating so it keeps up.
+let holdStart = 0;
+let lastMove = 0;
+let holding = false;
+
+/** Should this (possibly auto-repeated) arrow press move now? */
+function holdAllows(e: KeyboardEvent): boolean {
+  const now = performance.now();
+  if (!e.repeat) {
+    holdStart = lastMove = now;
+    holding = false;
+    return true;
+  }
+  holding = true;
+  const held = now - holdStart;
+  const every = held < 600 ? 150 : held < 1500 ? 60 : 0; // ~6/s, then ~15/s, then every repeat
+  if (now - lastMove < every) return false;
+  lastMove = now;
+  return true;
+}
+
 /** Keep the focused card in a fixed lane, and keep its row on screen. */
 function reveal(el: HTMLElement) {
-  const smooth = document.documentElement.dataset.motion !== 'reduced';
+  const smooth = document.documentElement.dataset.motion !== 'reduced' && !holding;
   const track = el.closest<HTMLElement>('[data-nav-track]');
   if (track) {
     const lane = parseFloat(getComputedStyle(track).paddingLeft) || 0;
@@ -155,11 +178,14 @@ export function move(dir: Dir): boolean {
   }
   if (!best) return false;
 
-  // Entering a different row: go back to the item last focused there.
+  // Entering a different row: go back to the item last focused there, or to the row's
+  // preferred entry point (data-nav-entry, e.g. a banner's Play button) the first time.
   const row = best.closest('[data-nav-row]');
   if (row && row !== curRow && !horizontal && !row.hasAttribute('data-nav-grid')) {
     const remembered = rowMemory.get(row);
+    const entry = row.querySelector<HTMLElement>('[data-nav-entry]');
     if (remembered && remembered.isConnected && list.includes(remembered)) best = remembered;
+    else if (entry && list.includes(entry)) best = entry;
   }
   go(best, row);
   return true;
@@ -248,7 +274,7 @@ export function installKeyboard(onHome: () => void, onMenu: () => void) {
         case 'ArrowUp':
         case 'ArrowDown':
           e.preventDefault();
-          action(e.key === 'ArrowUp' ? 'up' : 'down');
+          if (holdAllows(e)) action(e.key === 'ArrowUp' ? 'up' : 'down');
           return;
         case 'ArrowLeft':
         case 'ArrowRight': {
@@ -258,7 +284,7 @@ export function installKeyboard(onHome: () => void, onMenu: () => void) {
             if (!atEdge) return;
           }
           e.preventDefault();
-          action(e.key === 'ArrowLeft' ? 'left' : 'right');
+          if (holdAllows(e)) action(e.key === 'ArrowLeft' ? 'left' : 'right');
           return;
         }
         case 'Enter':
@@ -301,6 +327,7 @@ export function installKeyboard(onHome: () => void, onMenu: () => void) {
   addEventListener(
     'keyup',
     (e) => {
+      if (e.key.startsWith('Arrow')) holding = false;
       if (e.key !== 'Enter' || isTextField(document.activeElement)) return;
       clearTimeout(pressTimer);
       if (pressTarget && !longFired && pressTarget === document.activeElement) action('ok');

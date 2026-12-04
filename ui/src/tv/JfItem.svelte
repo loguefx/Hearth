@@ -1,9 +1,17 @@
+<script module lang="ts">
+  // The season picked on each show, so coming back lands on the same season and episode.
+  const seasonMemory = new Map<string, string>();
+</script>
+
 <script lang="ts">
+  import { untrack } from 'svelte';
+  import { averageColor, blur } from '../lib/blurhash';
+  let logoBroken = $state(false);
   // One movie, episode or show: artwork, description, Play / Resume / Start over,
   // and for a show its seasons and episodes.
   import { api, type JfCard as Card, type JfItem } from '../lib/api';
   import { focusInitial } from '../lib/nav';
-  import { attempt, ui } from '../lib/store.svelte';
+  import { attempt, tintFrom, ui } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
   import JfCard from './JfCard.svelte';
 
@@ -21,7 +29,7 @@
       error = (e as Error).message;
     }
   }
-  load().then(() => setTimeout(() => focusInitial(ui.focusId), 30));
+  load(seasonMemory.get(untrack(() => id))).then(() => setTimeout(() => focusInitial(ui.focusId), 30));
   // Back from the player: show the new position (Resume from …).
   let seen = ui.played;
   $effect(() => {
@@ -34,11 +42,15 @@
   async function pickSeason(s: Card) {
     if (s.id === data?.season) return;
     loadingSeason = s.id;
+    seasonMemory.set(id, s.id);
     await load(s.id);
     loadingSeason = '';
   }
 
   const item = $derived(data?.item);
+  $effect(() => {
+    if (item) tintFrom(averageColor(item.backdropHash || item.posterHash));
+  });
   // What the big button plays: the movie/episode itself, or the show's next episode.
   const target = $derived(item?.type === 'Series' ? data?.next : item);
   const resumable = $derived(!!target && (target.progress ?? 0) > 0.01 && (target.progress ?? 0) < 0.97);
@@ -69,9 +81,9 @@
 
 <div class="page">
   {#if item?.backdrop}
-    <div class="backdrop"><img src={item.backdrop} alt="" /></div>
+    <div class="backdrop"><img src={item.backdrop} alt="" use:blur={item.backdropHash} /></div>
   {:else if item?.poster}
-    <img class="poster" src={item.poster.replace('w=400', 'w=800')} alt="" />
+    <img class="poster" src={item.poster.replace('w=400', 'w=800')} alt="" use:blur={item.posterHash} />
   {/if}
 
   {#if error}
@@ -83,7 +95,12 @@
     <div class="state dim">Loading…</div>
   {:else}
     <section class="info">
-      <h1>{item.title}</h1>
+      {#if item.logo && !logoBroken}
+        <h1 class="logo-title"><img src={item.logo} alt={item.title} onerror={() => (logoBroken = true)} /></h1>
+        {#if item.type === 'Episode'}<p class="ep-title">{item.title}</p>{/if}
+      {:else}
+        <h1>{item.title}</h1>
+      {/if}
       {#if meta.length}<p class="meta">{#each meta as m}<span>{m}</span>{/each}</p>{/if}
       {#if item.overview}<p class="overview">{item.overview}</p>{/if}
 
@@ -278,5 +295,18 @@
   }
   .state p {
     margin: 0;
+  }
+  .logo-title img {
+    display: block;
+    max-width: 32rem;
+    max-height: 9rem;
+    object-fit: contain;
+    object-position: left bottom;
+    filter: drop-shadow(0 0.25rem 1.5rem rgb(0 0 0 / 0.5));
+  }
+  .ep-title {
+    margin: 0;
+    font-size: 2rem;
+    font-weight: 600;
   }
 </style>

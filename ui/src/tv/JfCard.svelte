@@ -2,6 +2,7 @@
   // A Jellyfin movie/show (poster, 2:3) or episode (wide, 16:9) card.
   import type { JfCard } from '../lib/api';
   import Icon from './Icon.svelte';
+  import { blur } from '../lib/blurhash';
 
   let {
     card,
@@ -23,6 +24,7 @@
 
   let broken = $state(false);
   const img = $derived(broken ? '' : wide ? card.wide || card.backdrop || '' : card.poster || '');
+  const hash = $derived(wide ? (card.wide ? card.wideHash : card.backdropHash) : card.posterHash);
   const pct = $derived(Math.round((card.progress ?? 0) * 100));
 </script>
 
@@ -37,7 +39,7 @@
 >
   <span class="art">
     {#if img}
-      <img src={img} alt="" loading="lazy" onerror={() => (broken = true)} />
+      <img src={img} alt="" loading="lazy" use:blur={hash} onerror={() => (broken = true)} />
     {:else}
       <span class="placeholder">{card.title}</span>
     {/if}

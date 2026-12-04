@@ -9,6 +9,7 @@
   import JfLibrary from './JfLibrary.svelte';
   import Home from './Home.svelte';
   import Overlays from './Overlays.svelte';
+  import Screensaver from './Screensaver.svelte';
   import Search from './Search.svelte';
   import Settings from './Settings.svelte';
   import Setup from './Setup.svelte';
@@ -61,6 +62,7 @@
     {/key}
   {/if}
   <Overlays />
+  <Screensaver />
 </main>
 
 <style>
