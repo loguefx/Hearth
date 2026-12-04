@@ -40,6 +40,9 @@ local pending = nil            -- { base = seconds, delta = seconds }
 local menu = nil               -- { title, items = { {label, on, run} }, sel, parent }
 local upnext = nil             -- { left = seconds } while the up-next countdown runs
 local upnext_dismissed = false -- Back pressed on the card: let the credits play
+local pause_info = false       -- the pause screen (details and cast) is up
+local pause_timer = nil
+local faces_up = {}            -- overlay ids showing cast photos
 
 -- ---------- helpers ----------
 
@@ -141,6 +144,109 @@ local function draw_menu(out)
   end
 end
 
+-- ---------- pause screen: details and cast ----------
+
+local function wrap(text, width, max_lines)
+  local lines, line = {}, ''
+  for word in tostring(text or ''):gmatch('%S+') do
+    if #line + #word + 1 > width and line ~= '' then
+      lines[#lines + 1] = line
+      line = word
+      if #lines == max_lines then
+        lines[#lines] = lines[#lines] .. '…'
+        return lines
+      end
+    else
+      line = (line == '' and word) or (line .. ' ' .. word)
+    end
+  end
+  if line ~= '' and #lines < max_lines then lines[#lines + 1] = line end
+  return lines
+end
+
+-- Where the cast row sits (ASS units, 1920×1080) and the photo size in screen pixels.
+local function cast_layout()
+  local d = mp.get_property_native('osd-dimensions') or {}
+  local oh = (d.h and d.h > 0) and d.h or 1080
+  local scale = oh / 1080
+  local px = oh >= 1500 and 240 or 120
+  return scale, px, px / scale
+end
+
+local function faces_off()
+  for _, id in ipairs(faces_up) do mp.commandv('overlay-remove', tostring(id)) end
+  faces_up = {}
+end
+
+local function faces_on()
+  faces_off()
+  local info = extras.info
+  if not info or not info.cast then return end
+  local scale, px, size = cast_layout()
+  for i, c in ipairs(info.cast) do
+    if c.face then
+      local file = c.face .. '-' .. px .. '.bgra'
+      local f = io.open(file, 'rb')
+      if f then
+        f:close()
+        local x = math.floor((X1 + (i - 1) * 190 + (170 - size) / 2) * scale)
+        local y = math.floor(690 * scale)
+        mp.commandv('overlay-add', tostring(i), tostring(x), tostring(y), file, '0', 'bgra',
+          tostring(px), tostring(px), tostring(px * 4))
+        faces_up[#faces_up + 1] = i
+      end
+    end
+  end
+end
+
+local function draw_pause_info(out)
+  local info = extras.info
+  -- A soft shade on the left so the text reads over any picture.
+  shape(out, '000000', '50', '\\blur160', function(a) a:rect_cw(-300, -200, 1250, H + 200) end)
+  local y = 170
+  if info.meta and info.meta ~= '' then
+    text(out, 7, X1, y, 30, DIM, esc(info.meta))
+    y = y + 50
+  end
+  text(out, 7, X1, y, 66, TEXT, esc(info.title), '\\b1')
+  y = y + 90
+  if info.subtitle and info.subtitle ~= '' then
+    text(out, 7, X1, y, 36, TEXT, esc(info.subtitle))
+    y = y + 60
+  end
+  for _, l in ipairs(wrap(info.overview, 64, 3)) do
+    text(out, 7, X1, y, 30, DIM, esc(l))
+    y = y + 42
+  end
+  local dur, pos = duration(), position()
+  if dur and dur > 0 then
+    local speed = mp.get_property_number('speed') or 1
+    local ends = os.time() + math.floor((dur - pos) / speed)
+    local hm = os.date('%I:%M %p', ends):gsub('^0', '')
+    text(out, 7, X1, y + 18, 30, TEXT, 'Ends at ' .. hm, '\\b1')
+  end
+  if info.cast and #info.cast > 0 then
+    local _, _, size = cast_layout()
+    for i, c in ipairs(info.cast) do
+      local cx = X1 + (i - 1) * 190 + 85
+      if not c.face then -- no photo: an initial in a circle
+        shape(out, '3A3430', '00', '', function(a) rrect(a, cx - size / 2, 690, cx + size / 2, 690 + size, size / 2) end)
+        text(out, 5, cx, 690 + size / 2, 48, TEXT, esc(c.name:sub(1, 1)), '\\b1')
+      end
+      text(out, 8, cx, 690 + size + 14, 24, TEXT, esc(c.name), '\\b1\\q2')
+      if c.role and c.role ~= '' then text(out, 8, cx, 690 + size + 46, 22, DIM, esc(c.role), '\\q2') end
+    end
+  end
+end
+
+local function hide_pause_info()
+  if pause_timer then pause_timer:kill(); pause_timer = nil end
+  if pause_info then
+    pause_info = false
+    faces_off()
+  end
+end
+
 local function draw_pause_badge(out)
   -- Big round play/pause badge in the middle while paused.
   local cx, cy, r = W / 2, H / 2, 64
@@ -181,7 +287,7 @@ local function render()
 
   if visible or pending then
     local title = mp.get_property('media-title') or ''
-    if not pending then
+    if not pending and not pause_info then -- the pause screen already says what this is
       text(out, 1, X1, BAR_Y - 44, 46, TEXT, esc(title), '\\b1')
     end
 
@@ -220,10 +326,12 @@ local function render()
 
     if mp.get_property_bool('paused-for-cache') then
       text(out, 5, W / 2, H / 2, 34, TEXT, 'Loading…', '\\b1')
-    elseif paused() and not pending and not menu then
+    elseif paused() and not pending and not menu and not pause_info then
       draw_pause_badge(out)
     end
   end
+
+  if pause_info and not menu and not pending and not upnext then draw_pause_info(out) end
 
   if menu then draw_menu(out) end
 
@@ -371,6 +479,7 @@ local function open_list(title, items)
 end
 
 open_main = function()
+  hide_pause_info()
   local speed = mp.get_property_number('speed') or 1
   menu = {
     title = 'Playback',
@@ -469,6 +578,18 @@ end)
 -- ---------- reacting to the player ----------
 
 mp.observe_property('pause', 'bool', function(_, p)
+  hide_pause_info()
+  if p and extras.info then
+    -- Paused for a moment (not just a quick tap): show what this is and who's in it.
+    pause_timer = mp.add_timeout(1.2, function()
+      pause_timer = nil
+      if paused() and not menu and not pending and not upnext then
+        pause_info = true
+        faces_on()
+        render()
+      end
+    end)
+  end
   if p then
     visible = true
     if hide_timer then hide_timer:kill() end
@@ -480,6 +601,7 @@ end)
 mp.observe_property('paused-for-cache', 'bool', function() if visible then render() end end)
 mp.register_event('file-loaded', show)
 mp.register_event('seek', function() if visible then render() end end)
+mp.register_event('shutdown', faces_off)
 
 -- Keep the clock under the bar ticking while it's up, and run the skip / up-next logic.
 local last_skip = nil

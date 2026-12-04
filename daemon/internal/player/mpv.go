@@ -40,7 +40,28 @@ type Extras struct {
 	Skips   []Skip  `json:"skips"`
 	Credits float64 `json:"credits"` // where "Up next" appears; 0 = 25 s before the end
 	Next    *Next   `json:"next,omitempty"`
+	Info    *Info   `json:"info,omitempty"` // the pause screen
 }
+
+// Info is what the pause screen shows about the film or episode.
+type Info struct {
+	Title    string `json:"title"`    // the show or film
+	Subtitle string `json:"subtitle"` // "S1 E3 · The Sound of Rain"
+	Overview string `json:"overview"`
+	Meta     string `json:"meta"` // "2026 · TV-MA"
+	Cast     []Cast `json:"cast"`
+}
+
+// Cast is one actor; Face is the base path of their round photo (Face+"-120.bgra" and
+// Face+"-240.bgra", written after playback starts).
+type Cast struct {
+	Name string `json:"name"`
+	Role string `json:"role"`
+	Face string `json:"face,omitempty"`
+}
+
+// RunDir is where the player keeps its files (cast photos go here too).
+func (p *Player) RunDir() string { return p.runDir }
 
 type Skip struct {
 	Start float64 `json:"start"`

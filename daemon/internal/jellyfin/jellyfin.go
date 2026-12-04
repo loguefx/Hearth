@@ -46,6 +46,8 @@ type Item struct {
 	SeriesPrimaryTag  string            `json:"SeriesPrimaryImageTag"`
 	ParentLogoID      string            `json:"ParentLogoItemId"`
 	ParentLogoTag     string            `json:"ParentLogoImageTag"`
+	// Cast and crew (on full item fetches).
+	People []Person `json:"People"`
 	// Image type → tag → blurhash (a tiny blurred preview shown while the image loads).
 	BlurHashes      map[string]map[string]string `json:"ImageBlurHashes"`
 	Overview        string                       `json:"Overview"`
@@ -58,6 +60,15 @@ type Item struct {
 		LastPlayedDate        time.Time `json:"LastPlayedDate"`
 		Played                bool      `json:"Played"`
 	} `json:"UserData"`
+}
+
+// Person is someone in the cast or crew.
+type Person struct {
+	ID       string `json:"Id"`
+	Name     string `json:"Name"`
+	Role     string `json:"Role"` // the character, for actors
+	Type     string `json:"Type"` // Actor | GuestStar | Director | …
+	ImageTag string `json:"PrimaryImageTag"`
 }
 
 // BlurHash of the image with this type and tag ("" when unknown).
@@ -352,4 +363,47 @@ func (c *Client) ProxyImage(w http.ResponseWriter, r *http.Request, id, typ, tag
 	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	_, _ = io.Copy(w, resp.Body)
+}
+
+// Image downloads an image (e.g. a person's photo) at up to width pixels wide.
+func (c *Client) Image(ctx context.Context, id, typ, tag string, width int) ([]byte, error) {
+	j := c.settings.Get().Jellyfin
+	u := fmt.Sprintf("%s/Items/%s/Images/%s?maxWidth=%d&quality=90&tag=%s", j.Server, url.PathEscape(id), url.PathEscape(typ), width, url.QueryEscape(tag))
+	req, _ := http.NewRequestWithContext(ctx, "GET", u, nil)
+	req.Header.Set("Authorization", c.authHeader(j.Token))
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("image: %s", resp.Status)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+}
+
+// Cast is up to n actors for an item, the episode's guest stars after the show's regulars,
+// those with photos first.
+func (c *Client) Cast(ctx context.Context, it Item, n int) []Person {
+	people := it.People
+	if it.Type == "Episode" && it.SeriesID != "" {
+		if series, err := c.Item(ctx, it.SeriesID); err == nil {
+			people = append(series.People, people...)
+		}
+	}
+	var with, without []Person
+	seen := map[string]bool{}
+	for _, p := range people {
+		if (p.Type != "Actor" && p.Type != "GuestStar") || seen[p.ID] {
+			continue
+		}
+		seen[p.ID] = true
+		if p.ImageTag != "" {
+			with = append(with, p)
+		} else {
+			without = append(without, p)
+		}
+	}
+	out := append(with, without...)
+	return out[:min(n, len(out))]
 }

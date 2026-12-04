@@ -589,7 +589,7 @@ func (s *Server) playJellyfinAt(id string, startAt float64, hasStart bool) error
 	m := s.Jellyfin.Markers(mctx, it.ID, it.Duration())
 	nextEp, hasNext := s.Jellyfin.NextEpisode(mctx, it)
 	cancel()
-	extras := &player.Extras{Credits: m.Credits}
+	extras := &player.Extras{Credits: m.Credits, Info: s.pauseInfo(it)}
 	for _, k := range m.Skips {
 		extras.Skips = append(extras.Skips, player.Skip{Start: k.Start, End: k.End, Label: k.Label})
 	}
