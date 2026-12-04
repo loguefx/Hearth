@@ -266,6 +266,31 @@
     text = '';
   }
 
+  let gathering = $state(false);
+  async function diagnostics() {
+    gathering = true;
+    try {
+      const res = await fetch('/api/diagnostics', { credentials: 'same-origin' });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+      const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'hearth-diagnostics.tar.gz';
+      const blob = await res.blob();
+      const file = new File([blob], name, { type: 'application/gzip' });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Hearth diagnostics' }).catch(() => {});
+      } else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+        note('Saved to your downloads');
+      }
+    } catch (e) {
+      note("Couldn't get diagnostics: " + (e as Error).message);
+    }
+    gathering = false;
+  }
+
   async function castLink() {
     try {
       await api.cast(link, deviceName);
@@ -405,6 +430,11 @@
             <button class="app" style="--c: {a.color}; --ink: {a.ink}" onclick={() => { buzz(); a.id === 'local-files' ? note('Open Local Files with the TV remote') : api.open(a.id).catch((e) => note(e.message)); }}>{a.name}</button>
           {/each}
         </div>
+        <section class="help">
+          <h3>Something not working?</h3>
+          <p class="dim small">Download the TV's diagnostics (system, settings and logs, without passwords or sign-ins) and send the file to whoever is helping you.</p>
+          <button class="btn" onclick={diagnostics} disabled={gathering}>{gathering ? 'Gathering…' : 'Download diagnostics'}</button>
+        </section>
       {/if}
     </main>
 
@@ -450,6 +480,20 @@
     height: 0.6rem;
     border-radius: 50%;
     background: #3ddc84;
+  }
+  .help {
+    margin-top: 2rem;
+    padding-top: 1rem;
+    border-top: 1px solid rgb(255 255 255 / 0.1);
+  }
+  .help h3 {
+    margin: 0 0 0.25rem;
+    font-size: 1rem;
+  }
+  .help .btn {
+    width: 100%;
+    justify-content: center;
+    margin-top: 0.5rem;
   }
   .listen {
     width: 100%;

@@ -95,7 +95,7 @@ for c in chromium mpv; do command -v $c >/dev/null || { echo "ERROR: $c is missi
 apt-mark manual chromium mpv >/dev/null
 for g in render input video audio netdev; do getent group $g >/dev/null || groupadd -r $g; done
 getent group bluetooth >/dev/null || groupadd -r bluetooth
-useradd -m -u 1000 -s /bin/bash -G video,render,input,audio,netdev,bluetooth hearth
+useradd -m -u 1000 -s /bin/bash -G video,render,input,audio,netdev,bluetooth,systemd-journal hearth
 passwd -l hearth
 mkdir -p /var/lib/hearth
 chown -R hearth:hearth /opt/hearth /var/lib/hearth

@@ -696,6 +696,7 @@
       {:else if current === 'about'}
         <SettingRow navId="first-about" label="Device" value={sys?.model || '…'} onclick={() => api.system().then((v) => (sys = v))} />
         <SettingRow label="Hardware tier" value={sys ? '★'.repeat(sys.tier) + '☆'.repeat(3 - sys.tier) : '…'} detail={sys?.tierNote} />
+        <SettingRow label="Diagnostics" detail="For help with a problem: on the phone remote, Apps → Download diagnostics. It has the system's logs and settings, without passwords or sign-ins." />
         <SettingRow label="Hardware video decoding" value={sys?.hwDecode?.join(', ') || 'Unknown'} />
         <SettingRow label="Processor" value={sys ? `${sys.cpu} · ${sys.cores} cores` : '…'} />
         <SettingRow label="Memory" value={sys ? `${(sys.memoryMB / 1024).toFixed(1)} GB` : '…'} />
