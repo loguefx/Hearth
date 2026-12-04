@@ -1,0 +1,14 @@
+[
+  {
+    "id": "hello-hearth",
+    "name": "Hello Hearth",
+    "category": "tools",
+    "kind": "hearth",
+    "url": "https://YOUR-HOST/hello-hearth/",
+    "hosts": ["YOUR-HOST"],
+    "sdk": ["profile", "continue", "player", "notify"],
+    "color": "#2B3040",
+    "ink": "#F2F3F5",
+    "description": "The example Hearth app: greets you, plays videos in Hearth's player and puts them on Continue watching."
+  }
+]

@@ -66,6 +66,7 @@ docs/                   design docs
 |---|---|
 | [docs/hardware-and-boot.md](docs/hardware-and-boot.md) | USB boot, supported hardware, one image per architecture |
 | [docs/updates.md](docs/updates.md) | How over-the-air updates work and how to publish one |
+| [docs/apps.md](docs/apps.md) | Making a Hearth app (`window.hearth`, catalogs); example in `examples/hello-hearth` |
 | [docs/ui/01-design-language.md](docs/ui/01-design-language.md) | Colors, type, spacing, focus, motion |
 | [docs/ui/02-home.md](docs/ui/02-home.md) | Home screen and Continue watching |
 | [docs/ui/03-store.md](docs/ui/03-store.md) | App store |

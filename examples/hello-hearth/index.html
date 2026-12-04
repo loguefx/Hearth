@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hello Hearth</title>
+<style>
+  /* Made for a TV: big type, a clear focus ring, everything reachable with the arrows. */
+  html { font-size: calc(100vw / 120); }
+  body { margin: 0; min-height: 100vh; background: #101114; color: #f2f3f5; font-family: system-ui, sans-serif; padding: 4rem 6rem; box-sizing: border-box; }
+  h1 { font-size: 3.5rem; margin: 0 0 0.5rem; }
+  p { font-size: 1.5rem; color: #9097a3; margin: 0 0 3rem; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.5rem; }
+  button { font: inherit; color: inherit; border: 0; cursor: pointer; }
+  .card { aspect-ratio: 16 / 9; border-radius: 1rem; font-size: 1.75rem; font-weight: 700; background: var(--c); outline: none; transition: transform 0.15s; }
+  .card:focus { transform: scale(1.06); box-shadow: 0 0 0 0.25rem #101114, 0 0 0 0.45rem #f2f3f5; }
+  .panel { position: fixed; inset: auto 6rem 4rem 6rem; padding: 2rem; border-radius: 1.5rem; background: #1f2229; display: none; }
+  .panel.open { display: block; }
+  .panel button { margin-right: 1rem; padding: 1rem 2rem; border-radius: 999px; background: #2a2e37; font-size: 1.5rem; }
+  .panel button:focus { background: #f2f3f5; color: #101114; outline: none; }
+</style>
+</head>
+<body>
+<h1 id="hi">Hello Hearth</h1>
+<p id="sub">A tiny Hearth app: pick something to watch.</p>
+<div class="grid" id="grid"></div>
+<div class="panel" id="panel">
+  <h2 id="ptitle"></h2>
+  <button id="play">▶ Play in Hearth's player</button>
+  <button id="close">Close</button>
+</div>
+<script>
+  // Videos this example offers (any http(s) video URL works; set them for your own app).
+  const VIDEOS = [
+    { title: 'Big Buck Bunny', color: '#e07a3f', url: 'https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4' },
+    { title: 'Sintel', color: '#5f7fd6', url: 'https://download.blender.org/durian/movies/Sintel.2010.720p.mkv' },
+    { title: 'Tears of Steel', color: '#5fd68e', url: 'https://download.blender.org/demo/movies/ToS/tears_of_steel_720p.mov' },
+    { title: 'Elephants Dream', color: '#b18cff', url: 'https://download.blender.org/ED/ED_1024.avi' },
+  ];
+  const params = new URLSearchParams(location.search); // ?video=<url> overrides (testing)
+  if (params.get('video')) VIDEOS.forEach((v) => (v.url = params.get('video')));
+
+  const grid = document.getElementById('grid');
+  const panel = document.getElementById('panel');
+  let chosen = null;
+  VIDEOS.forEach((v) => {
+    const b = document.createElement('button');
+    b.className = 'card';
+    b.style.setProperty('--c', v.color);
+    b.textContent = v.title;
+    b.onclick = () => open(v);
+    grid.append(b);
+  });
+  grid.firstChild.focus();
+
+  function open(v) {
+    chosen = v;
+    document.getElementById('ptitle').textContent = v.title;
+    panel.classList.add('open');
+    document.getElementById('play').focus();
+  }
+  function close() {
+    panel.classList.remove('open');
+    [...grid.children].find((c) => c.textContent === chosen?.title)?.focus();
+  }
+  document.getElementById('close').onclick = close;
+
+  // Everything below is the Hearth part. window.hearth appears only when this app runs on a
+  // Hearth TV with the permissions from its catalog entry; the page works without it too.
+  async function withHearth() {
+    const h = window.hearth;
+    if (!h) return;
+    if (h.permissions.includes('profile')) {
+      const me = await h.profile();
+      document.getElementById('hi').textContent = `Hi, ${me.name}`;
+    }
+    // Back closes the panel first; on the grid it goes back to Hearth as usual.
+    h.onBack(() => (panel.classList.contains('open') ? (close(), true) : false));
+    document.getElementById('play').onclick = async () => {
+      await h.play(chosen.url, { title: chosen.title, subtitle: 'Hello Hearth', page: location.href });
+      // Hearth's player remembers where you stopped; this puts it on Continue watching now.
+      await h.continueWatching({ title: chosen.title, subtitle: 'Hello Hearth', url: location.href, position: 1, duration: 600 });
+      h.toast('Enjoy!', chosen.title);
+    };
+  }
+  window.hearth ? withHearth() : addEventListener('hearthready', withHearth, { once: true });
+</script>
+</body>
+</html>

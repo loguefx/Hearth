@@ -101,11 +101,33 @@
   addEventListener('pagehide', () => report(true));
   document.addEventListener('visibilitychange', () => document.hidden && report(true));
 
+  // Hearth apps (docs/apps.md): if the TV says this site is one, give the page window.hearth
+  // and relay its calls. Other sites never see it.
+  let sdkApp = false;
+  try {
+    chrome.runtime.sendMessage({ type: 'sdk', call: 'hello', args: {} }, (res) => {
+      if (!res?.ok) return;
+      sdkApp = true;
+      addEventListener('message', (e) => {
+        if (e.source !== window || e.data?.hearth !== 'call') return;
+        const { id, call, args } = e.data;
+        chrome.runtime.sendMessage({ type: 'sdk', call: String(call), args: args || {} }, (r) =>
+          postMessage({ hearth: 'result', id, res: r || { ok: false, error: 'no answer' } }, location.origin));
+      });
+      const s = document.createElement('script');
+      s.src = chrome.runtime.getURL('sdk.js');
+      s.dataset.sdk = (res.data.sdk || []).join(',');
+      (document.head || document.documentElement).appendChild(s);
+    });
+  } catch (_) {}
+
   // Remote Back button (KEY_BACK arrives as "BrowserBack").
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'BrowserBack' && e.key !== 'GoBack') return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    // A Hearth app may handle Back itself (hearth.onBack).
+    if (sdkApp && !dispatchEvent(new Event('hearthback', { cancelable: true }))) return;
     if (document.fullscreenElement) { document.exitFullscreen(); return; }
     report(true);
     const before = location.href;

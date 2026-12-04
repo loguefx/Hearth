@@ -174,6 +174,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/system/power", s.power)
 	api.HandleFunc("GET /api/timezone", s.timezone)
 	api.HandleFunc("GET /api/system/slots", s.systemSlots)
+	api.HandleFunc("POST /api/sdk/{call}", s.sdkCall)
 	api.HandleFunc("GET /api/together", s.togetherState)
 	api.HandleFunc("POST /api/together/start", s.togetherStart)
 	api.HandleFunc("POST /api/together/join", s.togetherJoin)

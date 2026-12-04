@@ -1,13 +1,23 @@
-// Hearth Companion: forwards reports from content scripts to the local daemon.
+// Hearth Companion: forwards reports from content scripts to the local daemon, and Hearth
+// apps' window.hearth calls (answered back to the page).
 importScripts('config.js'); // defines SB_ENDPOINT and SB_KEY (written by hearthd)
 
-chrome.runtime.onMessage.addListener((msg, sender) => {
-  const paths = { home: '/api/home', ready: '/api/app/ready', alive: '/api/app/alive' };
-  const path = paths[msg.type] || '/api/watch/report';
-  const body = { ...msg, host: sender.url ? new URL(sender.url).hostname : '' };
+const post = (path, body) =>
   fetch(SB_ENDPOINT + path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Hearth-Key': SB_KEY },
     body: JSON.stringify(body),
-  }).catch(() => {});
+  });
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  // The page's host comes from Chrome, never from the page: an app can't pass for another.
+  const host = sender.url ? new URL(sender.url).hostname : '';
+  if (msg.type === 'sdk') {
+    post('/api/sdk/' + encodeURIComponent(msg.call), { ...msg.args, host })
+      .then(async (r) => reply(r.ok ? { ok: true, data: await r.json() } : { ok: false, error: (await r.json().catch(() => ({}))).error || r.statusText }))
+      .catch((e) => reply({ ok: false, error: String(e) }));
+    return true; // answers later
+  }
+  const paths = { home: '/api/home', ready: '/api/app/ready', alive: '/api/app/alive' };
+  post(paths[msg.type] || '/api/watch/report', { ...msg, host }).catch(() => {});
 });

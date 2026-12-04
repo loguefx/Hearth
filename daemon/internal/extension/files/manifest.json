@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Hearth Companion",
-  "version": "0.1.0",
-  "description": "Remembers what you watch in each streaming app for Continue watching, and maps the TV remote's Back button.",
+  "version": "0.2.0",
+  "description": "Remembers what you watch in each streaming app for Continue watching, maps the TV remote's Back button, and gives Hearth apps window.hearth.",
   "background": { "service_worker": "background.js" },
   "host_permissions": ["http://127.0.0.1/*"],
   "content_scripts": [
-    { "matches": ["https://*/*"], "js": ["content.js"], "run_at": "document_idle", "all_frames": false }
-  ]
+    { "matches": ["https://*/*", "http://*/*"], "js": ["content.js"], "run_at": "document_idle", "all_frames": false }
+  ],
+  "web_accessible_resources": [{ "resources": ["sdk.js"], "matches": ["https://*/*", "http://*/*"] }]
 }

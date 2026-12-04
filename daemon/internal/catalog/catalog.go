@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,10 +20,13 @@ var officialJSON []byte
 
 // App is one entry in a catalog.
 type App struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Category    string   `json:"category"` // streaming | live | media | music | games | tools
-	Kind        string   `json:"kind"`     // native | web | leanback | custom
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Category string `json:"category"` // streaming | live | media | music | games | tools
+	Kind     string `json:"kind"`     // native | web | leanback | custom | hearth (a Hearth app)
+	// SDK: what a Hearth app may use through window.hearth (see docs/apps.md):
+	// profile, continue, player, notify.
+	SDK         []string `json:"sdk,omitempty"`
 	URL         string   `json:"url,omitempty"`
 	UserAgent   string   `json:"userAgent,omitempty"`
 	Hosts       []string `json:"hosts,omitempty"`
@@ -86,6 +90,9 @@ func (c *Catalog) Refresh(ctx context.Context, sources []string) {
 	c.mu.Unlock()
 }
 
+// SDKPermissions are what Hearth apps can ask for.
+var SDKPermissions = []string{"profile", "continue", "player", "notify"}
+
 func (c *Catalog) fetch(ctx context.Context, src string) ([]App, error) {
 	u, err := url.Parse(src)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
@@ -110,13 +117,14 @@ func (c *Catalog) fetch(ctx context.Context, src string) ([]App, error) {
 			continue
 		}
 		// Remote catalogs may only describe web apps; they can't run commands on this device.
-		if a.Kind != "web" && a.Kind != "leanback" && a.Kind != "custom" {
+		if a.Kind != "web" && a.Kind != "leanback" && a.Kind != "custom" && a.Kind != "hearth" {
 			continue
 		}
 		a.Command, a.Builtin, a.Source = nil, false, src
-		if a.Kind == "custom" {
+		if a.Kind == "custom" || a.Kind == "hearth" {
 			a.Kind = "web"
 		}
+		a.SDK = slices.DeleteFunc(a.SDK, func(p string) bool { return !slices.Contains(SDKPermissions, p) })
 		out = append(out, a)
 	}
 	return out, nil
