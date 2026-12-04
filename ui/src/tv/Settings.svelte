@@ -330,7 +330,7 @@
         <SettingRow label="DLNA / UPnP" detail="From most Android apps and media servers." toggle={s.casting.dlna} onclick={() => set({ casting: { dlna: !s.casting.dlna } })} />
         <SettingRow label="Jellyfin “Play on”" toggle={s.casting.jellyfin} onclick={() => set({ casting: { jellyfin: !s.casting.jellyfin } })} />
         <SettingRow label="Guests (unpaired devices)" value={guestLabels[s.casting.guests]} onclick={() => set({ casting: { guests: nextGuest[s.casting.guests] } })} />
-        <p class="note dim">Casting from phone apps comes in a later update; these choices are kept for then. Today you can send links and videos from the Hearth phone remote.</p>
+        <p class="note dim">Phones on the same Wi-Fi see “{s.tvName}” in the YouTube app's cast button, in DLNA apps such as BubbleUPnP and Windows' “Cast to device”, in the Jellyfin app, and as an AirPlay speaker on Apple devices. You can also send links from the Hearth phone remote.</p>
 
       {:else if current === 'cec'}
         <div class="status" class:ok={cec?.available}>

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"hearth/internal/cast"
 	"io/fs"
 	"log/slog"
 	"mime"
@@ -51,9 +52,15 @@ type Server struct {
 	Ctx      context.Context
 
 	ShellKey string
+	Cast     *cast.Receiver // DLNA and YouTube (DIAL) receivers; nil when not running
 	jfMu     sync.Mutex
-	jfCache  []watch.Entry
-	jfAt     time.Time
+
+	castMu      sync.Mutex
+	castDecided map[string]bool      // guest address → allowed (answered on the TV)
+	castAsks    map[string]chan bool // open "may this device cast?" questions
+	phoneIPs    map[string]time.Time // addresses paired phones were last seen at
+	jfCache     []watch.Entry
+	jfAt        time.Time
 }
 
 func randKey() string {
@@ -114,6 +121,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/pair/invite", s.pairInvite)
 	api.HandleFunc("GET /api/nowplaying", s.nowPlaying)
 	api.HandleFunc("POST /api/search/tv", s.searchTV)
+	api.HandleFunc("POST /api/cast/answer", s.castAnswer)
 	api.HandleFunc("POST /api/player/seek", s.playerSeek)
 	api.HandleFunc("POST /api/app/alive", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Host string }
@@ -157,6 +165,12 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/update/check", s.updateCheck)
 	api.HandleFunc("POST /api/update/install", s.updateInstall)
 	mux.Handle("/api/", s.requireAuth(api))
+
+	// Casting receivers (DLNA, DIAL): reachable by any device on the home network.
+	if s.Cast != nil {
+		mux.Handle("/dlna/", s.Cast.Handler())
+		mux.Handle("/dial/", s.Cast.Handler())
+	}
 
 	// Static UI.
 	static := http.FileServerFS(s.UI)
@@ -246,6 +260,7 @@ func (s *Server) authorized(r *http.Request) bool {
 	}
 	if c, err := r.Cookie("sb_token"); err == nil {
 		if _, ok := s.Pairs.Check(c.Value); ok {
+			s.seenPhone(r)
 			return true
 		}
 	}

@@ -21,7 +21,7 @@ COMMON=(
   network-manager wpasupplicant iw wireless-regdb avahi-daemon libnss-mdns
   sway swaybg polkitd plymouth
   chromium mpv v4l-utils inputattach
-  pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth bluez
+  pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth bluez shairport-sync
   fonts-noto-core fonts-noto-color-emoji fonts-inter
   libgl1-mesa-dri mesa-va-drivers
   unattended-upgrades cloud-guest-utils e2fsprogs zram-tools initramfs-tools
@@ -97,6 +97,8 @@ systemctl set-default graphical.target
 plymouth-set-default-theme hearth
 update-initramfs -u -k all
 systemctl enable bluetooth.service
+# AirPlay: hearthd runs shairport-sync itself, inside the TV's sound session.
+systemctl mask shairport-sync.service
 systemctl mask getty@tty1.service
 : > /etc/machine-id
 rm -f /var/lib/dbus/machine-id

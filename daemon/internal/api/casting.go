@@ -4,6 +4,16 @@ package api
 
 import (
 	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"path"
+	"slices"
+	"time"
+
+	"hearth/internal/cast"
+	"hearth/internal/player"
 	"strconv"
 	"strings"
 
@@ -92,4 +102,153 @@ func (s *Server) GamepadAction(a string) {
 		}
 	}
 	s.Action(a)
+}
+
+// --- DLNA / YouTube receivers -------------------------------------------------------
+
+// castHost is Hearth as seen by the cast receivers.
+type castHost struct{ s *Server }
+
+func (s *Server) CastHost() cast.Host { return castHost{s} }
+
+func (h castHost) Name() string { return h.s.Settings.Get().TVName }
+
+func (h castHost) PlayMedia(u, title, artwork, from string) error {
+	s := h.s
+	if title == "" {
+		if pu, err := url.Parse(u); err == nil {
+			title = path.Base(pu.Path)
+		}
+	}
+	s.wakeTV()
+	if err := s.Player.Play(player.Request{URL: u, Title: title, Artwork: artwork}); err != nil {
+		return err
+	}
+	s.Bus.Publish("cast", map[string]string{"from": from, "title": title, "via": "DLNA"})
+	return nil
+}
+func (h castHost) Pause()           { _ = h.s.Player.Pause() }
+func (h castHost) Resume()          { _ = h.s.Player.Command("set_property", "pause", false) }
+func (h castHost) Stop()            { h.s.Player.Stop() }
+func (h castHost) Seek(sec float64) { _ = h.s.Player.Command("seek", sec, "absolute") }
+func (h castHost) Status() (string, float64, float64) {
+	n, ok := h.s.Player.Now()
+	switch {
+	case !ok:
+		return "STOPPED", 0, 0
+	case n.Paused:
+		return "PAUSED_PLAYBACK", n.Position, n.Duration
+	}
+	return "PLAYING", n.Position, n.Duration
+}
+func (h castHost) Volume() (int, bool) {
+	st, err := audio.Get(context.Background())
+	if err != nil {
+		return 50, false
+	}
+	return st.Volume, st.Muted
+}
+func (h castHost) SetVolume(v int) {
+	if !h.s.Dev {
+		_ = audio.SetVolume(context.Background(), v)
+	}
+}
+func (h castHost) SetMute(m bool) {
+	if !h.s.Dev {
+		_ = audio.SetMute(context.Background(), m)
+	}
+}
+func (h castHost) OpenYouTube(params string) error {
+	s := h.s
+	s.wakeTV()
+	if err := s.openApp("youtube", "https://www.youtube.com/tv?"+params); err != nil {
+		return err
+	}
+	s.Bus.Publish("cast", map[string]string{"from": "A phone", "title": "YouTube", "via": "YouTube app"})
+	return nil
+}
+func (h castHost) YouTubeRunning() bool { return slices.Contains(h.s.Launcher.Running(), "youtube") }
+func (h castHost) CloseYouTube() {
+	h.s.Launcher.Close("youtube")
+	_ = h.s.Launcher.Home()
+}
+
+// Allow applies Settings → Casting → Guests to a device that wants to cast. Paired phones
+// are always welcome. "ask" puts the question on the TV and waits up to 30 s for an answer.
+func (h castHost) Allow(ip, who string) bool {
+	s := h.s
+	guests := s.Settings.Get().Casting.Guests
+	s.castMu.Lock()
+	known := !s.phoneIPs[ip].IsZero()
+	decided, answered := s.castDecided[ip]
+	s.castMu.Unlock()
+	switch {
+	case guests == "allow" || known:
+		return true
+	case answered:
+		return decided
+	case guests == "block":
+		return false
+	}
+	id := fmt.Sprintf("%x", time.Now().UnixNano())
+	ch := make(chan bool, 1)
+	s.castMu.Lock()
+	if s.castAsks == nil {
+		s.castAsks = map[string]chan bool{}
+	}
+	s.castAsks[id] = ch
+	s.castMu.Unlock()
+	defer func() {
+		s.castMu.Lock()
+		delete(s.castAsks, id)
+		s.castMu.Unlock()
+	}()
+	s.Bus.Publish("cast-ask", map[string]string{"id": id, "who": who, "ip": ip})
+	select {
+	case ok := <-ch:
+		s.castMu.Lock()
+		if s.castDecided == nil {
+			s.castDecided = map[string]bool{}
+		}
+		s.castDecided[ip] = ok // until Hearth restarts
+		s.castMu.Unlock()
+		return ok
+	case <-time.After(30 * time.Second):
+		return false
+	}
+}
+
+// castAnswer: the TV's answer to "may this device cast?".
+func (s *Server) castAnswer(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID    string
+		Allow bool
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	s.castMu.Lock()
+	ch := s.castAsks[req.ID]
+	s.castMu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- req.Allow:
+		default:
+		}
+	}
+	ok(w)
+}
+
+// seenPhone remembers where a paired phone is, so its casts need no question.
+func (s *Server) seenPhone(r *http.Request) {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return
+	}
+	s.castMu.Lock()
+	if s.phoneIPs == nil {
+		s.phoneIPs = map[string]time.Time{}
+	}
+	s.phoneIPs[host] = time.Now()
+	s.castMu.Unlock()
 }

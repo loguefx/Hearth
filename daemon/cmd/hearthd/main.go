@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"hearth/internal/cast"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -217,6 +218,49 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	}
 	go srv.Updater.Run(ctx)
 	go srv.RunJellyfinRemote(ctx)
+
+	// Casting from phone apps: DLNA renderer and DIAL (YouTube). On a dev PC only with
+	// -lan-shell, so a normal dev run doesn't advertise a TV on the developer's network.
+	if !dev || lan {
+		idFile := filepath.Join(dataDir, "cast-uuid")
+		id, _ := os.ReadFile(idFile)
+		if len(strings.TrimSpace(string(id))) != 36 {
+			id = []byte(cast.NewUUID())
+			_ = os.WriteFile(idFile, id, 0o600)
+		}
+		srv.Cast = &cast.Receiver{
+			Host: srv.CastHost(), Log: log.With("component", "cast"), UUID: strings.TrimSpace(string(id)), Port: port,
+			LocalIP: func() string {
+				if a := sysinfo.Get().Addresses; len(a) > 0 {
+					return a[0]
+				}
+				return "127.0.0.1"
+			},
+			DLNA: func() bool { return settings.Get().Casting.DLNA },
+			DIAL: func() bool { return settings.Get().Casting.YouTube },
+		}
+		go srv.Cast.Run(ctx)
+	}
+	if !dev { // AirPlay speaker (shairport-sync, on the device image)
+		var lastSong string
+		ap := &cast.AirPlay{
+			Log: log.With("component", "airplay"), RunDir: runDir,
+			Name:    func() string { return settings.Get().TVName },
+			Enabled: func() bool { return settings.Get().Casting.AirPlay },
+			OnStart: func(device string) {
+				_ = play.Pause() // the TV's own video makes way for the music
+				lastSong = ""
+				bus.Publish("cast", map[string]string{"from": device, "title": "Music", "via": "AirPlay"})
+			},
+			OnTrack: func(title, artist, _ string) {
+				if song := title + "\x00" + artist; song != lastSong {
+					lastSong = song
+					bus.Publish("notice", map[string]string{"title": "♪ " + title, "detail": artist})
+				}
+			},
+		}
+		go ap.Run(ctx)
+	}
 
 	httpSrv := &http.Server{Addr: listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	ln, err := net.Listen("tcp", listen)

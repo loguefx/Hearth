@@ -224,7 +224,7 @@ export function connectEvents() {
   es.onerror = () => (ui.connected = false);
   es.onmessage = (m) => {
     const ev = JSON.parse(m.data) as { type: string; data: any };
-    if (['key', 'text', 'search', 'home', 'launched', 'played', 'pair', 'paired', 'cast', 'notice', 'quickpanel'].includes(ev.type)) ui.activity++;
+    if (['key', 'text', 'search', 'cast-ask', 'home', 'launched', 'played', 'pair', 'paired', 'cast', 'notice', 'quickpanel'].includes(ev.type)) ui.activity++;
     switch (ev.type) {
       case 'launched':
         // The app is in front now; drop the splash once it's out of sight.
@@ -298,6 +298,16 @@ export function connectEvents() {
       }
       case 'toast':
         toast(ev.data.title, ev.data.detail);
+        break;
+      case 'cast-ask':
+        // Settings → Casting → Guests is "Ask": a device that isn't paired wants to play.
+        ui.menu = {
+          title: `${ev.data.who} wants to play on this TV`,
+          items: [
+            { label: 'Allow', run: () => void api.castAnswer(ev.data.id, true) },
+            { label: 'Block', danger: true, run: () => void api.castAnswer(ev.data.id, false) },
+          ],
+        };
         break;
       case 'cast':
         toast(`${ev.data.from} is casting`, `“${ev.data.title}” · ${ev.data.via}`, '📱');

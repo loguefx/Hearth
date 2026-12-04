@@ -324,6 +324,7 @@ export const api = {
   nowPlaying: () => get<NowPlaying | null>('/api/nowplaying'),
   seek: (position: number) => post('/api/player/seek', { position }),
   searchTV: (q: string) => post('/api/search/tv', { q }),
+  castAnswer: (id: string, allow: boolean) => post('/api/cast/answer', { id, allow }),
   pairFinish: (id: string, code: string) =>
     post('/api/pair/finish', { id, code, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
   jfHome: () => get<JfHome>('/api/jellyfin/home'),
