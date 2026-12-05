@@ -13,6 +13,8 @@
    "description":"Plex in the browser. On a PC, Plex HTPC (Plex's TV app) is smoother.","maxQuality":"1080p (browser playback)","casting":"Not supported","remote":"TV remote and phone remote","size":"< 1 MB"},
   {"id":"plex-htpc","name":"Plex HTPC","category":"media","kind":"native","flatpak":"tv.plex.PlexHTPC","arch":["amd64"],"color":"#1F1F1F","ink":"#E5A00D",
    "description":"Plex's own TV app: made for the remote, plays almost any file directly. PCs only.","maxQuality":"4K, HDR where the TV supports it","casting":"Plex app on your phone","remote":"TV remote","size":"~500 MB, downloaded when installed"},
+  {"id":"steam-link","name":"Steam Link","category":"games","kind":"native","perArch":{"amd64":{"flatpak":"com.valvesoftware.SteamLink"},"arm64":{"command":["steamlink"]}},"color":"#171A21","ink":"#FFFFFF",
+   "description":"Play the games on your gaming PC on this TV with Steam's own streaming. Pair it once with your PC, then use a controller.","maxQuality":"Up to 4K60 (1080p60 on a Raspberry Pi 4)","casting":"n/a","remote":"Game controller","size":"~45 MB, downloaded when installed"},
   {"id":"moonlight","name":"Moonlight","category":"games","kind":"native","flatpak":"com.moonlight_stream.Moonlight","color":"#3B3B3B","ink":"#FFFFFF",
    "description":"Stream games from your gaming PC.","maxQuality":"Up to 4K60","casting":"n/a","remote":"Gamepad recommended","size":"~20 MB, downloaded when installed"},
 

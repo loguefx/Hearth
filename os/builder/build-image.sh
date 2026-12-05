@@ -43,7 +43,18 @@ case $TARGET in
     ARCH=arm64
     PKGS=("${COMMON[@]}"
       raspi-firmware linux-image-rpi-v8 firmware-brcm80211 bluez-firmware pi-bluetooth
-      raspberrypi-archive-keyring libwidevinecdm0)
+      raspberrypi-archive-keyring libwidevinecdm0
+      # Steam Link: Valve's launcher (it downloads, verifies and updates Steam Link itself),
+      # zenity for its first-run progress, and every library on Valve's list
+      # (steamlinkdeps.txt) so it never needs to "sudo apt install" on a TV.
+      steamlink zenity
+      libavcodec61 libavutil59 libdbus-1-3 libdouble-conversion3 libdrm2 libegl1 libepoxy0
+      libfontconfig1 libfreetype6 libgbm1 libgles2 libglib2.0-0t64 libgssapi-krb5-2 libharfbuzz0b
+      libice6 libinput10 libjpeg62-turbo libmd4c0 libmtdev1t64 libpng16-16t64 libsm6 libudev1
+      libwayland-client0 libwayland-egl1 libx11-6 libx11-xcb1 libxcb-icccm4 libxcb-image0
+      libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-render0 libxcb-shape0 libxcb-shm0
+      libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xinput0 libxcb-xkb1 libxcb1
+      libxkbcommon-x11-0 libxkbcommon0 libzstd1 zlib1g)
     SOURCES=("deb $DEB $SUITE $COMP" "deb $DEB $SUITE-updates $COMP"
              "deb http://security.debian.org/debian-security $SUITE-security $COMP"
              "deb [signed-by=/usr/share/keyrings/raspberrypi-archive-keyring.gpg] http://archive.raspberrypi.com/debian $SUITE main")
@@ -93,9 +104,9 @@ export DEBIAN_FRONTEND=noninteractive
 # Streaming services open in Chromium and Jellyfin plays in mpv: never ship an image without them.
 for c in chromium mpv; do command -v $c >/dev/null || { echo "ERROR: $c is missing from the image" >&2; exit 1; }; done
 apt-mark manual chromium mpv >/dev/null
-for g in render input video audio netdev; do getent group $g >/dev/null || groupadd -r $g; done
+for g in render input video audio netdev plugdev; do getent group $g >/dev/null || groupadd -r $g; done
 getent group bluetooth >/dev/null || groupadd -r bluetooth
-useradd -m -u 1000 -s /bin/bash -G video,render,input,audio,netdev,bluetooth,systemd-journal hearth
+useradd -m -u 1000 -s /bin/bash -G video,render,input,audio,netdev,bluetooth,systemd-journal,plugdev hearth
 passwd -l hearth
 mkdir -p /var/lib/hearth
 chown -R hearth:hearth /opt/hearth /var/lib/hearth

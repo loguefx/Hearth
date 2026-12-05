@@ -53,7 +53,7 @@ limits, so users never wonder why Netflix looks soft.
 
 | Label | Meaning | Examples |
 |---|---|---|
-| **Native** | A real program, using full hardware decode | Jellyfin, Plex, Moonlight, Local Files |
+| **Native** | A real program, using full hardware decode | Jellyfin, Plex HTPC, Moonlight, Steam Link, Local Files |
 | **Web app** | The service's TV website in a sandboxed, full-screen browser profile | Netflix, Hulu, Max, Disney+, YouTube TV, Prime |
 | **Leanback** | The service's official TV web interface | YouTube (youtube.com/tv) |
 | **Custom** | Any URL or package you add yourself | Your own sites, home dashboards |

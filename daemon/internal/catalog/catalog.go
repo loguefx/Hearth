@@ -33,6 +33,9 @@ type App struct {
 	Zoom float64 `json:"zoom,omitempty"`
 	// Flatpak: a native TV app installed from Flathub on demand (official catalog only).
 	Flatpak string `json:"flatpak,omitempty"`
+	// PerArch: where a native app comes from on each CPU, when that differs (Steam Link:
+	// Flathub on PCs, Valve's own Raspberry Pi build on the Pi image). Official catalog only.
+	PerArch map[string]NativeSource `json:"perArch,omitempty"`
 	// Arch: the CPUs it runs on ("amd64", "arm64"); empty = all.
 	Arch        []string `json:"arch,omitempty"`
 	URL         string   `json:"url,omitempty"`
@@ -66,6 +69,7 @@ func New() (*Catalog, error) {
 	}
 	for i := range apps {
 		apps[i].Source = "official"
+		apps[i].forArch(runtime.GOARCH)
 		if apps[i].Flatpak != "" {
 			apps[i].Command = []string{"flatpak", "run", apps[i].Flatpak}
 		}
@@ -131,7 +135,7 @@ func (c *Catalog) fetch(ctx context.Context, src string) ([]App, error) {
 		if a.Kind != "web" && a.Kind != "leanback" && a.Kind != "custom" && a.Kind != "hearth" {
 			continue
 		}
-		a.Command, a.Builtin, a.Source, a.Flatpak = nil, false, src, "" // no installs from community catalogs
+		a.Command, a.Builtin, a.Source, a.Flatpak, a.PerArch = nil, false, src, "", nil // no installs from community catalogs
 		if a.Kind == "custom" || a.Kind == "hearth" {
 			a.Kind = "web"
 		}
@@ -219,6 +223,27 @@ func (a App) PageZoom() float64 {
 		return 1
 	}
 	return 1.25
+}
+
+// NativeSource is how a native app is had on one CPU.
+type NativeSource struct {
+	Flatpak string   `json:"flatpak,omitempty"`
+	Command []string `json:"command,omitempty"`
+}
+
+// forArch applies the source for this CPU (and limits the app to the CPUs it lists).
+func (a *App) forArch(arch string) {
+	if len(a.PerArch) == 0 {
+		return
+	}
+	a.Arch = a.Arch[:0]
+	for k := range a.PerArch {
+		a.Arch = append(a.Arch, k)
+	}
+	slices.Sort(a.Arch)
+	if src, ok := a.PerArch[arch]; ok {
+		a.Flatpak, a.Command = src.Flatpak, src.Command
+	}
 }
 
 // RunsHere: the app is built for this CPU.

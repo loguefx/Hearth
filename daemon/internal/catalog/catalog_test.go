@@ -1,6 +1,9 @@
 package catalog
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestForHost(t *testing.T) {
 	c, err := New()
@@ -42,5 +45,22 @@ func TestOfficialCatalogIsValid(t *testing.T) {
 		if (a.Kind == "web" || a.Kind == "leanback") && a.URL == "" {
 			t.Errorf("%s: web app without URL", a.ID)
 		}
+	}
+}
+
+func TestPerArch(t *testing.T) {
+	c, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, ok := c.Get("steam-link")
+	if !ok || !slices.Equal(a.Arch, []string{"amd64", "arm64"}) {
+		t.Fatalf("%+v", a)
+	}
+	pc, pi := a, a
+	pc.forArch("amd64")
+	pi.forArch("arm64")
+	if pc.Flatpak != "com.valvesoftware.SteamLink" || pi.Flatpak != "" || !slices.Equal(pi.Command, []string{"steamlink"}) {
+		t.Fatalf("pc %+v / pi %+v", pc, pi)
 	}
 }

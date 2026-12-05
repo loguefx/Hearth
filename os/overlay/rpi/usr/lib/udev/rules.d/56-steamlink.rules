@@ -1,0 +1,5 @@
+# Steam Link (Valve's rules, installed here so its launcher doesn't ask for sudo):
+# controllers' raw HID, and virtual input devices for streamed controllers.
+SUBSYSTEM=="usb", GROUP="plugdev"
+KERNEL=="hidraw*", GROUP="input", MODE:="0660"
+KERNEL=="uinput", GROUP="input", MODE:="0660"

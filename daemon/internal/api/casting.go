@@ -119,10 +119,14 @@ func (s *Server) playerCommand(cmd string, seconds float64) {
 // GamepadAction handles a game controller press. In YouTube's TV interface (and other
 // "leanback" apps) the page reads controllers itself, so only Home and Menu go through.
 func (s *Server) GamepadAction(a string) {
-	if a != "home" && a != "menu" {
-		if app, ok := s.Catalog.Get(s.Launcher.Foreground()); ok && app.Kind == "leanback" {
-			return
-		}
+	app, ok := s.Catalog.Get(s.Launcher.Foreground())
+	// Game streaming (Steam Link, Moonlight) gets the controller to itself, Guide button too:
+	// the TV remote or the phone takes you back Home.
+	if ok && app.Category == "games" && app.Kind == "native" {
+		return
+	}
+	if a != "home" && a != "menu" && ok && app.Kind == "leanback" {
+		return
 	}
 	s.Action(a)
 }
