@@ -41,6 +41,9 @@ type Request struct {
 	// OnMessage gets the overlay's "script-message hearth-sync …" (watch together: the
 	// viewer's pause / play / seek go to the group instead of straight to the player).
 	OnMessage func(args []string)
+	// Options are extra mpv options for this video (watch together: live streams keep
+	// their own clock so every TV can line up on it).
+	Options []string
 }
 
 // Extras tell the overlay where intros and credits are and what comes next.
@@ -180,9 +183,12 @@ func (p *Player) Play(req Request) error {
 	if req.Paused {
 		args = append(args, "--pause")
 	}
-	if req.Start > 5 || (req.Paused && req.Start > 0) { // a group needs the exact second
+	if req.Paused && req.Start > 0 { // a group needs the exact moment
+		args = append(args, fmt.Sprintf("--start=%.3f", req.Start))
+	} else if req.Start > 5 {
 		args = append(args, fmt.Sprintf("--start=%.0f", req.Start))
 	}
+	args = append(args, req.Options...)
 	info := filepath.Join(p.runDir, "extras-"+strconv.Itoa(gen)+".json")
 	if req.Extras != nil {
 		if b, err := json.Marshal(req.Extras); err == nil && os.WriteFile(info, b, 0o600) == nil {
@@ -385,6 +391,17 @@ func (p *Player) Now() (NowPlaying, bool) {
 		n.Paused, _ = v.(bool)
 	}
 	return n, true
+}
+
+// Get reads one mpv property of what's playing.
+func (p *Player) Get(prop string) (any, error) {
+	p.mu.Lock()
+	sock, playing := p.sock, p.cmd != nil
+	p.mu.Unlock()
+	if !playing {
+		return nil, fmt.Errorf("nothing playing")
+	}
+	return p.get(sock, prop)
 }
 
 func (p *Player) Pause() error { return p.Command("set_property", "pause", true) }

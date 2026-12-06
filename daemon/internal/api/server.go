@@ -67,6 +67,7 @@ type Server struct {
 	Peers       *peers.Store // the other Hearth TVs in the house
 	peer        peerState
 	tg          together      // watch together (Jellyfin SyncPlay)
+	pt          partyState    // watch together between Hearth TVs
 	sp          spotifyState  // Spotify Connect: what plays
 	pl          privateListen // private listening on a phone
 	par         parental      // kids profiles: parent PIN unlock, time limits
@@ -117,6 +118,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/pair/finish", s.pairFinish)
 	mux.HandleFunc("POST /api/pair/accept", s.pairAccept)
 	mux.HandleFunc("GET "+peers.HelloPath, s.peerHello)
+	mux.HandleFunc("GET /party/stream/{key}", s.partyStream) // the key is the password
 
 	// Authenticated API.
 	api := http.NewServeMux()
@@ -232,6 +234,18 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/peer/sync", s.peerSync)
 	api.HandleFunc("POST /api/peer/nudge", s.peerNudge)
 	api.HandleFunc("POST /api/peer/play", s.peerPlay)
+	api.HandleFunc("GET /api/party", s.partyGet)
+	api.HandleFunc("POST /api/party/start", s.partyStart)
+	api.HandleFunc("POST /api/party/add", s.partyAdd)
+	api.HandleFunc("POST /api/party/join", s.partyJoin)
+	api.HandleFunc("POST /api/party/leave", s.partyLeave)
+	api.HandleFunc("POST /api/party/control", s.partyControlAPI)
+	api.HandleFunc("POST /api/party/switch", s.partySwitch)
+	api.HandleFunc("POST /api/party/invite", s.partyInvite)     // from the hosting TV
+	api.HandleFunc("POST /api/party/announce", s.partyAnnounce) // from a linked TV
+	api.HandleFunc("GET /api/party/feed", s.partyFeed)          // member TVs
+	api.HandleFunc("GET /api/party/clock", s.partyClock)
+	api.HandleFunc("POST /api/party/report", s.partyReport)
 	api.HandleFunc("POST /api/setup/start", s.setupStart)
 	api.HandleFunc("POST /api/setup/stop", s.setupStop)
 	api.HandleFunc("GET /api/standby", s.standbyAPI)

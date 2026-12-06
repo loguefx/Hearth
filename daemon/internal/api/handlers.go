@@ -707,6 +707,9 @@ func (s *Server) playJellyfinAt(id string, startAt float64, hasStart bool) error
 		}
 	}
 	s.wakeTV()
+	if !group {
+		s.partyNote(&partySource{Kind: "jellyfin", ID: it.ID, Title: title, Artwork: func() string { c := toCard(it); return cmp.Or(c.Wide, c.Backdrop, c.Poster) }()})
+	}
 	s.peer.mu.Lock()
 	s.peer.jfPlaying = it.ID // so it can be moved to another TV
 	s.peer.mu.Unlock()
@@ -766,6 +769,7 @@ func (s *Server) playLocal(path string, start float64) error {
 			URL: path, Position: pos, Duration: dur, Exact: true, Source: "local"})
 	}
 	s.wakeTV()
+	s.partyNote(&partySource{Kind: "local", ID: path, Title: name})
 	return s.Player.Play(player.Request{
 		URL: path, Title: name, Start: start,
 		OnProgress: func(pos, dur float64, _ bool) { record(pos, dur) },

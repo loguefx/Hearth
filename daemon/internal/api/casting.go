@@ -77,24 +77,37 @@ func (s *Server) playerCommand(cmd string, seconds float64) {
 	if !s.Player.Playing() {
 		return
 	}
-	if s.inGroup() { // watching together: ask the group
+	ask := s.togetherAsk // watching together: ask the group
+	if s.inParty() {
+		ask = s.partyAsk
+	}
+	if s.inGroup() || s.inParty() {
 		n, _ := s.Player.Now()
 		switch cmd {
 		case "pause":
-			s.togetherAsk([]string{"pause"})
+			ask([]string{"pause"})
 			return
 		case "unpause", "play":
-			s.togetherAsk([]string{"unpause"})
+			ask([]string{"unpause"})
 			return
 		case "playpause":
+			if s.inParty() { // this TV may be paused just to stay in step: go by the party
+				_ = s.partyControl("toggle", 0)
+				return
+			}
 			if n.Paused {
-				s.togetherAsk([]string{"unpause"})
+				ask([]string{"unpause"})
 			} else {
-				s.togetherAsk([]string{"pause"})
+				ask([]string{"pause"})
 			}
 			return
+		case "stop":
+			if s.inParty() {
+				s.leaveParty()
+				return
+			}
 		case "seek":
-			s.togetherAsk([]string{"seek", strconv.FormatFloat(seconds, 'f', 2, 64)})
+			ask([]string{"seek", strconv.FormatFloat(seconds, 'f', 2, 64)})
 			return
 		}
 	}

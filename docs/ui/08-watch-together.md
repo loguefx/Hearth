@@ -279,8 +279,10 @@ One TV is the **host** (the one you started on). The host runs the party inside 
   re-encode). Members play it in mpv; the host also answers seeks within it. Friends get the
   same stream through the homelab address (or their own guest Jellyfin session if your
   upload is too slow for the file's bitrate — Hearth checks).
-- **Discovery:** the host announces the party over the same SSDP the boxes already use to
-  find each other, and every linked box shows it on Home.
+- **Discovery:** the host tells every linked box directly (`POST /api/party/announce`, when
+  it starts, when someone joins or leaves, and once a minute), so it works even where the
+  network drops broadcasts. Every linked box shows it on Home; a box that loses the host
+  forgets the party at once.
 - **Members** talk to the host over one WebSocket: same-house TVs over the existing peer link
   (already paired and authenticated), friends over `wss://` through your homelab.
 - **State** is one small record the host owns:
@@ -341,6 +343,20 @@ TV goes back to its own profile when it leaves.
 ---
 
 ## Build order
+
+Status 2026-12-06: **step 1 done** (`internal/party`, `internal/api/party.go`), tested with
+two Hearth instances and real mpv players: TVs stay within ~1 ms (sound position, sampled
+together) for files and a live channel; pause/seek/play from any TV; Video/Sound/volume
+switches; buffering pauses everyone and resumes together; joining from Home; leaving; host
+ending; losing the host; one tuner connection for the whole house. Host hand-over to
+another TV when the host leaves is not built yet (the party ends instead). No screens yet:
+step 3. `HEARTH_PARTY_DEBUG=1` logs every sync decision.
+
+API (any TV; phones and browsers use their own TV's):
+`GET /api/party` · `POST /api/party/start` · `/add {id}` · `/join {host}` · `/leave` ·
+`/control {action: pause|play|toggle|seek, pos}` · `/switch {member, video, sound, volume}`.
+Between TVs: `/api/party/invite`, `/announce`, `/feed` (SSE), `/clock`, `/report`;
+`GET /party/stream/<key>` serves the video.
 
 1. **Party engine (same house, mpv sources):** host/member over the peer link, discovery,
    clock sync, drift correction, host streaming Jellyfin + local files + Live TV, per-TV
