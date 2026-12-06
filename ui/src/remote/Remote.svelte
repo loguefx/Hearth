@@ -246,6 +246,20 @@
     return () => clearTimeout(t);
   });
 
+  // This TV's sleep timer.
+  let sleepAt = $state(0);
+  let sleepEnd = $state(false);
+  async function loadSleep() {
+    const r = await api.sleep().catch(() => null);
+    if (r) [sleepAt, sleepEnd] = [r.at, r.end];
+  }
+  loadSleep();
+  async function setSleep(m: number) {
+    buzz();
+    const r = await api.setSleep(Math.max(0, m), m < 0).catch((e) => (note(e.message), null));
+    if (r) [sleepAt, sleepEnd] = [r.at, r.end];
+  }
+
   // Private listening: the TV's sound on this phone.
   const ear = new Listener();
   let hearing = $state(false);
@@ -408,6 +422,12 @@
         {#if np}
           <button class="btn" onclick={() => send('replay')}>What did they say? · back 10 s with subtitles</button>
         {/if}
+        <div class="sleep">
+          <span class="dim small">Sleep {sleepAt ? `· in ${Math.max(0, Math.round((sleepAt - Date.now()) / 60000))} min` : sleepEnd ? '· at the end' : ''}</span>
+          {#each [[0, 'Off'], [30, '30 min'], [60, '1 h'], [-1, 'At the end']] as [m, label]}
+            <button class="chip" onclick={() => setSleep(m as number)}>{label}</button>
+          {/each}
+        </div>
         <div class="row3">
           <button class="btn" onclick={() => send('voldown')} aria-label="Volume down"><Icon name="voldown" size="1.4rem" /></button>
           <button class="btn" onclick={() => send('mute')} aria-label="Mute"><Icon name="mute" size="1.4rem" /></button>
@@ -734,6 +754,12 @@
     color: var(--ink);
     font-weight: 800;
     font-size: 1.1rem;
+  }
+  .sleep {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
   }
   .tabs {
     position: sticky;

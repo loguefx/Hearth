@@ -218,3 +218,65 @@ export class PartyListener {
     this.onEnd(err);
   }
 }
+
+/** The party's clock on this phone: where the party is now (for subtitles on the phone). */
+export class PartyClock {
+  private es: EventSource | null = null;
+  private offset = 0;
+  view: PartyView | null = null;
+  onView: (v: PartyView | null) => void = () => {};
+
+  async start() {
+    let best = Infinity;
+    for (let i = 0; i < 6; i++) {
+      const t0 = performance.now();
+      const res = await fetch('/api/party/now', { credentials: 'same-origin' });
+      const t1 = performance.now();
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Not watching together');
+      const r = (await res.json()) as { t: number; party: PartyView };
+      if (t1 - t0 < best) {
+        best = t1 - t0;
+        this.offset = r.t / 1e6 - (t0 + t1) / 2;
+      }
+      this.view = r.party;
+    }
+    this.es = new EventSource('/api/events');
+    this.es.onmessage = (m) => {
+      const ev = JSON.parse(m.data) as { type: string; data: PartyView | null };
+      if (ev.type !== 'party') return;
+      this.view = ev.data && !ev.data.ended ? ev.data : null;
+      this.onView(this.view);
+    };
+  }
+
+  /** Seconds into the video the party is at now. */
+  pos() {
+    const s = this.view?.state;
+    if (!s) return 0;
+    if (!s.playing) return s.pos;
+    return s.pos + Math.max(0, performance.now() + this.offset - s.at / 1e6) / 1000;
+  }
+
+  stop() {
+    this.es?.close();
+    this.es = null;
+  }
+}
+
+/** WebVTT cues: [start, end, text]. */
+export function parseVTT(text: string): [number, number, string][] {
+  const t = (s: string) => {
+    const p = s.trim().split(':').map(Number);
+    return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1];
+  };
+  const cues: [number, number, string][] = [];
+  for (const block of text.replace(/\r/g, '').split('\n\n')) {
+    const lines = block.split('\n');
+    const i = lines.findIndex((l) => l.includes('-->'));
+    if (i < 0) continue;
+    const [a, b] = lines[i].split('-->');
+    const body = lines.slice(i + 1).join('\n').replace(/<[^>]+>/g, '').trim();
+    if (body) cues.push([t(a), t(b.trim().split(' ')[0]), body]);
+  }
+  return cues;
+}

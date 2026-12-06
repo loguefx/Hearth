@@ -701,6 +701,9 @@ func (s *Server) playJellyfinAt(id string, startAt float64, hasStart bool) error
 	if hasNext {
 		extras.Next = &player.Next{Title: nextEp.Name, Subtitle: fmt.Sprintf("S%d E%d", nextEp.SeasonNumber, nextEp.EpisodeNumber)}
 		onNext = func() {
+			if s.sleepWantsStop() { // the sleep timer says: this was the last one
+				return
+			}
 			if err := s.playJellyfinAt(nextEp.ID, 0, false); err != nil {
 				s.notice("Couldn't play the next episode", err.Error())
 			}

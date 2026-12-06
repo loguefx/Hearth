@@ -357,6 +357,19 @@ TV goes back to its own profile when it leaves.
 
 ## Build order
 
+Status 2026-12-06 (evening): also built and checked with two instances —
+- **Seamless room switch** (`POST /api/party/move {to}`, the phone's "Move to" buttons,
+  the player menu's "Carry on in …"): the other TV joins, and once it reports it's in
+  step (`inStep`) this TV fades out and leaves; the host keeps serving. ~3.5 s, no gap.
+- **Sleep timer per TV** (`/api/sleep`; in a party, any TV's from any TV or phone): a
+  minute's warning, fade out, leave, standby. "At the end" stops before up next.
+- **Subtitles on phones** (`GET /api/party/subs?track=` → WebVTT, text tracks only,
+  cached): the phone shows each line at the party's moment (checked: right line ±0.1 s).
+- **Music in every room** (`POST /api/party/music`, kind `room`): everything the host
+  plays goes to a silent virtual output, is captured (ffmpeg → AAC in MPEG-TS) and relayed
+  like a live channel; the host plays it too, on its real output. Checked with a test
+  tone (development mode never touches the desktop's sound): 0.8 ms apart, phones too.
+
 Status 2026-12-06 (later): **step 3 (screens) done for what Hearth plays itself**, plus:
 - **Host hand-over:** the host TV stopping (Back, standby) keeps serving the others; the
   party ends when nobody is left ("Watch again" / "End for everyone" on its Home). If the

@@ -346,6 +346,16 @@ func (s *Server) peerMove(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusNotFound, "That TV isn't linked")
 		return
 	}
+	if s.canMoveSeamlessly() { // without a gap: it joins in step, then this TV leaves
+		ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+		defer cancel()
+		if err := s.moveTo(ctx, req.To); err != nil {
+			jsonErr(w, http.StatusBadGateway, p.Name+": "+err.Error())
+			return
+		}
+		ok(w)
+		return
+	}
 	m, playing := s.current()
 	if !playing {
 		jsonErr(w, http.StatusConflict, "Nothing is playing to move")

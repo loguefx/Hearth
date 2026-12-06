@@ -68,6 +68,7 @@ type Server struct {
 	peer        peerState
 	tg          together      // watch together (Jellyfin SyncPlay)
 	pt          partyState    // watch together between Hearth TVs
+	slp         sleepState    // the sleep timer
 	sp          spotifyState  // Spotify Connect: what plays
 	pl          privateListen // private listening on a phone
 	par         parental      // kids profiles: parent PIN unlock, time limits
@@ -251,6 +252,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/party/report", s.partyReport)
 	api.HandleFunc("POST /api/party/mydelay", s.partyMyDelay) // from the hosting TV
 	api.HandleFunc("POST /api/party/soundcheck", s.partySoundCheck)
+	api.HandleFunc("POST /api/party/move", s.partyMove)
+	api.HandleFunc("GET /api/party/subs", s.partySubs)
+	api.HandleFunc("POST /api/party/music", s.partyMusic)
+	api.HandleFunc("GET /api/sleep", s.sleepAPI)
+	api.HandleFunc("POST /api/sleep", s.sleepAPI)
 	api.HandleFunc("POST /api/setup/start", s.setupStart)
 	api.HandleFunc("POST /api/setup/stop", s.setupStop)
 	api.HandleFunc("GET /api/standby", s.standbyAPI)

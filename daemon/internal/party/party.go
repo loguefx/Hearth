@@ -49,6 +49,11 @@ type Member struct {
 	// CanHost: this TV could carry the party on if the host disappears (it can open the
 	// same video itself: the same Jellyfin server, the same tuner).
 	CanHost bool `json:"canHost,omitempty"`
+	// InStep: it has caught up with everyone (a TV taking over a room waits for this).
+	InStep bool `json:"inStep,omitempty"`
+	// SleepAt: its sleep timer turns it off then (unix ms); SleepEnd: at the end of the video.
+	SleepAt  int64 `json:"sleepAt,omitempty"`
+	SleepEnd bool  `json:"sleepEnd,omitempty"`
 }
 
 // Track is one soundtrack or subtitle track of the party's video.
@@ -57,6 +62,7 @@ type Track struct {
 	Type  string `json:"type"` // audio | sub
 	Lang  string `json:"lang,omitempty"`
 	Title string `json:"title,omitempty"`
+	Codec string `json:"codec,omitempty"` // subrip, ass… (text subtitles can go to phones)
 }
 
 // Early moves the timeline so a player whose sound comes out d late is heard on time.

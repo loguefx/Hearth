@@ -25,18 +25,22 @@ export interface PartyMember {
   audio: number;
   sub: number;
   canHost?: boolean;
+  inStep?: boolean;
+  sleepAt?: number;
+  sleepEnd?: boolean;
 }
 export interface PartyTrack {
   id: number;
   type: 'audio' | 'sub';
   lang?: string;
   title?: string;
+  codec?: string;
 }
 export interface PartyView {
   id: string;
   hostId: string;
   hostName: string;
-  kind: 'jellyfin' | 'local' | 'live' | 'check';
+  kind: 'jellyfin' | 'local' | 'live' | 'check' | 'room';
   title: string;
   artwork?: string;
   live?: boolean;
@@ -72,6 +76,8 @@ export interface PartySwitch {
   sub?: number;
   delay?: number;
   delayAuto?: boolean;
+  sleep?: number;
+  sleepEnd?: boolean;
 }
 
 export interface Settings {
@@ -563,5 +569,9 @@ export const api = {
   partySwitch: (member: string, patch: PartySwitch) => post('/api/party/switch', { member, ...patch }),
   partySoundCheck: (tvs: string[] = []) => post<{ party: string; notReached: string[] }>('/api/party/soundcheck', { tvs }),
   partyNow: () => get<{ t: number; party: PartyView }>('/api/party/now'),
+  partyMove: (to: string) => post('/api/party/move', { to }),
+  partyMusic: (tvs: string[] = []) => post<{ party: string; notReached: string[] }>('/api/party/music', { tvs }),
+  sleep: () => get<{ at: number; end: boolean }>('/api/sleep'),
+  setSleep: (minutes: number, end = false) => post<{ at: number; end: boolean }>('/api/sleep', { minutes, end }),
   partyMyDelay: (delay: number | null) => post('/api/party/mydelay', delay === null ? { auto: true } : { delay }),
 };

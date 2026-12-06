@@ -186,6 +186,9 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	play.After = func() {
 		_ = launch.Home()
 		bus.Publish("played", nil)
+		if srv != nil {
+			srv.PlaybackEnded() // a sleep timer set for "the end" fires now
+		}
 	}
 
 	var kbd *input.Keyboard

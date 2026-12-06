@@ -54,6 +54,7 @@ type partyState struct {
 	nearby map[string]party.Ad   // parties on linked TVs, by host id
 	runs   int                   // party player starts (an old player stopping is ignored)
 	gone   map[string]*time.Time // members whose feed dropped: removed after a grace period
+	subs   map[string][]byte     // subtitles made for phones, by party and track
 }
 
 type hostParty struct {
@@ -65,6 +66,7 @@ type hostParty struct {
 	autoPaused   bool // paused because a TV is buffering (resumes by itself)
 	waiting      map[string]bool
 	subs         map[chan party.View]string // feeds to member TVs → member id
+	realSink     string                     // music in every room: the TV's real sound output
 }
 
 // follower is one TV keeping its player on a party's timeline.
@@ -196,7 +198,7 @@ func (s *Server) hostWith(src partySource, pos float64) (party.View, error) {
 		waiting: map[string]bool{}, subs: map[chan party.View]string{},
 		view: party.View{
 			ID: randHex(12), HostID: s.Peers.Self(), HostName: st.TVName,
-			Kind: src.Kind, Title: src.Title, Artwork: src.Artwork, Live: src.Kind == "live",
+			Kind: src.Kind, Title: src.Title, Artwork: src.Artwork, Live: src.Kind == "live" || src.Kind == "room",
 			State:   party.State{Pos: pos, At: hostNow()},
 			Members: []party.Member{{ID: s.Peers.Self(), Name: st.TVName, Host: true, Video: true, Sound: true, Volume: 100, Delay: delay, DelayAuto: auto, CanHost: true}},
 		},
@@ -222,6 +224,13 @@ func (s *Server) hostWith(src partySource, pos float64) (party.View, error) {
 			done()
 			return party.View{}, err
 		}
+	}
+	if src.Kind == "room" { // music in every room: this TV's own sound, captured
+		sink, err := s.startRoomSound(h)
+		if err != nil {
+			return party.View{}, err
+		}
+		h.realSink = sink
 	}
 	s.pt.mu.Lock()
 	s.pt.host = h
@@ -283,7 +292,7 @@ func (s *Server) partyStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch h.src.Kind {
-	case "live":
+	case "live", "room":
 		h.relay.ServeHTTP(w, r)
 	case "local":
 		http.ServeFile(w, r, h.src.ID)
@@ -507,12 +516,29 @@ func (s *Server) partyReport(w http.ResponseWriter, r *http.Request) {
 		Delay     *int // its sound delay changed (ms)
 		DelayAuto bool
 		CanHost   *bool // it could carry the party on
+		InStep    bool  // it caught up with everyone
+		SleepAt   *int64
+		SleepEnd  bool
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
 	s.pt.mu.Lock()
-	if h := s.pt.host; h != nil && req.CanHost != nil {
+	if h := s.pt.host; h != nil && (req.InStep || req.SleepAt != nil) {
+		for i := range h.view.Members {
+			m := &h.view.Members[i]
+			if m.ID != req.Member {
+				continue
+			}
+			if req.InStep {
+				m.InStep = true
+			}
+			if req.SleepAt != nil {
+				m.SleepAt, m.SleepEnd = *req.SleepAt, req.SleepEnd
+			}
+		}
+		s.publishLocked()
+	} else if h := s.pt.host; h != nil && req.CanHost != nil {
 		for i := range h.view.Members {
 			if h.view.Members[i].ID == req.Member {
 				h.view.Members[i].CanHost = *req.CanHost
@@ -629,8 +655,16 @@ func (s *Server) partyPlay(f *follower) error {
 	if base == "" {
 		base = "http://127.0.0.1:" + s.Port
 	}
+	host := v.HostID == s.Peers.Self()
 	opts := []string{"--cache=yes"}
 	start := 0.0
+	if host && v.Kind == "room" {
+		s.pt.mu.Lock()
+		if h := s.pt.host; h != nil && h.realSink != "" { // (not into the capture itself)
+			opts = append(opts, "--audio-device=pulse/"+h.realSink)
+		}
+		s.pt.mu.Unlock()
+	}
 	if v.Live {
 		opts = append(opts, "--rebase-start-time=no") // every TV sees the broadcast's own clock
 	} else {
@@ -639,7 +673,6 @@ func (s *Server) partyPlay(f *follower) error {
 			start += party.SeekLead
 		}
 	}
-	host := v.HostID == s.Peers.Self()
 	h := s.hostSource()
 	s.wakeTV()
 	return s.Player.Play(player.Request{
@@ -894,8 +927,9 @@ func (s *Server) partyStep(ctx context.Context, f *follower) bool {
 		}
 		_ = s.Player.Command("set_property", "pause", false)
 	}
-	if v.State.Playing && st.Wait == 0 && !st.Pause {
+	if v.State.Playing && st.Wait == 0 && !st.Pause && !f.synced {
 		f.synced = true
+		s.reportInStep(f)
 	}
 	return true
 }
@@ -1070,7 +1104,8 @@ func (s *Server) joinParty(hostID string) error {
 		}
 	}()
 	go s.Bus.Publish("party", v)
-	go func() { // now that we know what's playing: could we carry it on?
+	go s.reportSleep() // (its sleep timer, for everyone's list)
+	go func() {        // now that we know what's playing: could we carry it on?
 		can := s.canCarryOn(v)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -1630,6 +1665,7 @@ func (s *Server) loadTracks() {
 		Type     string `json:"type"`
 		Lang     string `json:"lang"`
 		Title    string `json:"title"`
+		Codec    string `json:"codec"`
 		External bool   `json:"external"`
 	}
 	if err := s.playerGet("track-list", &list); err != nil {
@@ -1638,7 +1674,7 @@ func (s *Server) loadTracks() {
 	var tracks []party.Track
 	for _, t := range list {
 		if t.Type == "audio" || t.Type == "sub" && !t.External {
-			tracks = append(tracks, party.Track{ID: t.ID, Type: t.Type, Lang: t.Lang, Title: t.Title})
+			tracks = append(tracks, party.Track{ID: t.ID, Type: t.Type, Lang: t.Lang, Title: t.Title, Codec: t.Codec})
 		}
 	}
 	s.pt.mu.Lock()
@@ -1694,8 +1730,25 @@ func (s *Server) overlayMessage(args []string) {
 			body[arg(2)] = num(3)
 		case "delayAuto":
 			body["delayAuto"] = true
+		case "sleep":
+			if arg(3) == "end" {
+				body["sleepEnd"] = true
+			} else {
+				body["sleep"] = num(3)
+			}
 		}
 		err = s.switchMember(ctx, body)
+	case "party-move": // id: carry on in that room (it joins, this TV leaves once it's in step)
+		err = s.moveTo(ctx, arg(1))
+	case "sleep": // minutes | end | off: this TV's sleep timer
+		switch arg(1) {
+		case "end":
+			s.SetSleep(0, true)
+		case "off":
+			s.SetSleep(0, false)
+		default:
+			s.SetSleep(num(1), false)
+		}
 	case "party-track": // kind id: this TV's own choice in the overlay's lists
 		field := "audio"
 		if arg(1) == "sub" {
@@ -1796,6 +1849,9 @@ type switchReq struct {
 	// Sound delay (ms) of that TV, or back to what the TV reports (delayAuto).
 	Delay     *int `json:"delay,omitempty"`
 	DelayAuto bool `json:"delayAuto,omitempty"`
+	// Sleep timer of that TV: minutes (0 = off), or at the end of the video.
+	Sleep    *int `json:"sleep,omitempty"`
+	SleepEnd bool `json:"sleepEnd,omitempty"`
 }
 
 // partySwitch: a TV's Video / Sound / volume / language / sound delay.
@@ -1816,6 +1872,19 @@ func (s *Server) switchMember(ctx context.Context, body map[string]any) error {
 	var req switchReq
 	if err := json.Unmarshal(b, &req); err != nil {
 		return err
+	}
+	if req.Sleep != nil || req.SleepEnd { // each TV keeps its own timer: tell that TV
+		minutes := 0
+		if req.Sleep != nil {
+			minutes = *req.Sleep
+		}
+		if err := s.setMemberSleep(ctx, req.Member, sleepReq{Minutes: minutes, End: req.SleepEnd}); err != nil {
+			return err
+		}
+		if req.Video == nil && req.Sound == nil && req.Volume == nil && req.Audio == nil && req.Sub == nil && req.Delay == nil && !req.DelayAuto {
+			return nil
+		}
+		req.Sleep, req.SleepEnd = nil, false
 	}
 	if req.Delay != nil || req.DelayAuto { // each TV keeps its own delay: tell that TV
 		if err := s.setMemberDelay(ctx, req.Member, req.Delay, req.DelayAuto); err != nil {
@@ -1934,6 +2003,7 @@ func (s *Server) DecorateExtras(title string, e *player.Extras) {
 	s.pt.mu.Lock()
 	e.PartyOK = s.pt.now != nil && s.pt.now.Title == title
 	s.pt.mu.Unlock()
+	e.SleepAt, e.SleepEnd = s.SleepInfo()
 }
 
 // OverlayMessage: requests from the player's overlay.
@@ -2061,3 +2131,256 @@ func (s *Server) partyListen(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
+
+// reportInStep: this TV has caught up with everyone (a room switch waits for it).
+func (s *Server) reportInStep(f *follower) {
+	if f.base == "" {
+		s.pt.mu.Lock()
+		if h := s.pt.host; h != nil {
+			for i := range h.view.Members {
+				if h.view.Members[i].ID == s.Peers.Self() {
+					h.view.Members[i].InStep = true
+				}
+			}
+			s.publishLocked()
+		}
+		s.pt.mu.Unlock()
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_, _ = s.Peers.Call(ctx, f.base, f.token, "POST", "/api/party/report", map[string]any{"member": s.Peers.Self(), "inStep": true}, nil)
+	}()
+}
+
+// --- room switch ---
+
+// partyMove: carry on in another room without a gap (from the phone or the player's menu).
+func (s *Server) partyMove(w http.ResponseWriter, r *http.Request) {
+	var req struct{ To string }
+	if !readJSON(w, r, &req) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	if err := s.moveTo(ctx, req.To); err != nil {
+		jsonErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	ok(w)
+}
+
+// canMoveSeamlessly: what's playing here can be carried to another room in step.
+func (s *Server) canMoveSeamlessly() bool {
+	if s.inParty() {
+		return true
+	}
+	s.pt.mu.Lock()
+	src := s.pt.now
+	s.pt.mu.Unlock()
+	n, playing := s.Player.Now()
+	return src != nil && playing && n.Title == src.Title
+}
+
+// moveTo: the other TV joins (starting a party if needed), and once it's in step this TV
+// fades out and leaves. The house never stops playing.
+func (s *Server) moveTo(ctx context.Context, to string) error {
+	p, ok := s.Peers.Get(to)
+	if !ok {
+		return errNotLinked
+	}
+	if !s.canMoveSeamlessly() {
+		return errors.New("Only Jellyfin, your own files and Live TV can move without a gap")
+	}
+	v, in := s.partyView()
+	member := in && slices.ContainsFunc(v.Members, func(m party.Member) bool { return m.ID == to })
+	if !member {
+		if err := s.addTV(ctx, to); err != nil {
+			return err
+		}
+	}
+	for {
+		v, in := s.partyView()
+		if !in {
+			return errors.New("Watch together stopped")
+		}
+		for _, m := range v.Members {
+			if m.ID == to && m.InStep {
+				s.notice("Carrying on in "+p.Name, "")
+				s.fadeOut(1500 * time.Millisecond)
+				s.leaveParty()
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return errors.New(p.Name + " didn't catch up in time; both keep playing")
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// --- subtitles on phones ---
+
+var textSubs = map[string]bool{"subrip": true, "srt": true, "ass": true, "ssa": true, "webvtt": true, "mov_text": true, "text": true}
+
+// partySubs: one subtitle track of the party's video as WebVTT, for a phone to show in
+// step (text subtitles only; picture ones stay on the TV).
+func (s *Server) partySubs(w http.ResponseWriter, r *http.Request) {
+	v, in := s.partyView()
+	if !in || v.Live {
+		jsonErr(w, http.StatusConflict, "No subtitles to show")
+		return
+	}
+	track, _ := strconv.Atoi(r.URL.Query().Get("track"))
+	idx := 0
+	for _, t := range v.Tracks {
+		if t.Type != "sub" {
+			continue
+		}
+		idx++
+		if t.ID == track {
+			if !textSubs[t.Codec] {
+				jsonErr(w, http.StatusConflict, "Those subtitles are pictures; they can only show on the TV")
+				return
+			}
+			break
+		}
+	}
+	key := v.ID + "/" + strconv.Itoa(track)
+	s.pt.mu.Lock()
+	cached, have := s.pt.subs[key]
+	base := "http://127.0.0.1:" + s.Port
+	if f := s.pt.follow; f != nil && f.base != "" {
+		base = f.base
+	}
+	s.pt.mu.Unlock()
+	if !have {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error",
+			"-i", base+v.Stream, "-map", "0:s:"+strconv.Itoa(max(0, idx-1)), "-f", "webvtt", "-").Output()
+		if err != nil {
+			jsonErr(w, http.StatusBadGateway, "Couldn't read the subtitles")
+			return
+		}
+		cached = out
+		s.pt.mu.Lock()
+		if s.pt.subs == nil {
+			s.pt.subs = map[string][]byte{}
+		}
+		s.pt.subs[key] = out
+		s.pt.mu.Unlock()
+	}
+	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+	_, _ = w.Write(cached)
+}
+
+// --- music in every room ---
+
+// partyMusic: everything this TV plays (Spotify, AirPlay, Jellyfin music…) plays on the
+// other TVs (and phones) too, in step.
+func (s *Server) partyMusic(w http.ResponseWriter, r *http.Request) {
+	var req struct{ TVs []string }
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if _, in := s.partyView(); in {
+		s.endParty("")
+	}
+	v, err := s.hostWith(partySource{Kind: "room", ID: "room", Title: s.Settings.Get().TVName + "'s music"}, 0)
+	if err != nil {
+		jsonErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	ids := req.TVs
+	if len(ids) == 0 {
+		for _, p := range s.Peers.List() {
+			ids = append(ids, p.ID)
+		}
+	}
+	failed := s.inviteAll(ids)
+	writeJSON(w, map[string]any{"party": v.ID, "notReached": failed})
+}
+
+// inviteAll asks these TVs to join the party we host; returns the ones that didn't answer.
+func (s *Server) inviteAll(ids []string) []string {
+	var mu sync.Mutex
+	failed := []string{}
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		p, ok := s.Peers.Get(id)
+		if !ok {
+			continue
+		}
+		wg.Add(1)
+		go func(p peers.Peer) {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			if _, err := s.Peers.Call(ctx, p.URL, p.Token, "POST", "/api/party/invite", map[string]string{"host": s.Peers.Self()}, nil); err != nil {
+				mu.Lock()
+				failed = append(failed, p.Name)
+				mu.Unlock()
+			}
+		}(p)
+	}
+	wg.Wait()
+	return failed
+}
+
+// startRoomSound captures everything this TV plays and relays it, encoded, to the party.
+// Everything that makes sound goes to a silent virtual output whose sound is captured; the
+// host's own player plays the relay on the real output (realSink), like every other TV.
+func (s *Server) startRoomSound(h *hostParty) (realSink string, err error) {
+	var input []string
+	cleanup := func() {}
+	if s.Dev || os.Getenv("HEARTH_ROOM_TEST") != "" {
+		// Development: a test tone instead of the desktop's own sound.
+		input = []string{"-re", "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000"}
+	} else {
+		prev, err := pactl("get-default-sink")
+		if err != nil {
+			return "", err
+		}
+		mod, err := pactl("load-module", "module-null-sink", "sink_name="+roomSink,
+			"sink_properties=device.description=Watch-together", "rate=48000", "channels=2")
+		if err != nil {
+			return "", err
+		}
+		_, _ = pactl("set-default-sink", roomSink)
+		moveAll(roomSink)
+		realSink = prev
+		input = []string{"-f", "pulse", "-i", roomSink + ".monitor"}
+		cleanup = func() {
+			_, _ = pactl("set-default-sink", prev)
+			moveAll(prev)
+			_, _ = pactl("unload-module", mod)
+		}
+	}
+	args := append([]string{"-hide_banner", "-nostdin", "-loglevel", "error"}, input...)
+	args = append(args, "-ac", "2", "-ar", "48000", "-c:a", "aac", "-b:a", "256k", "-f", "mpegts", "-flush_packets", "1", "-")
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		cleanup()
+		return "", err
+	}
+	if err := cmd.Start(); err != nil {
+		cancel()
+		cleanup()
+		return "", err
+	}
+	h.relay = party.NewRelayFrom(func() {
+		cancel()
+		_ = cmd.Wait()
+		cleanup()
+	})
+	h.relay.StartFrom(out, cancel)
+	return realSink, nil
+}
+
+const roomSink = "hearth_room"

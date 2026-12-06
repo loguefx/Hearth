@@ -59,6 +59,9 @@ type Extras struct {
 	// PartyOK: what's playing can be watched together (Hearth plays it itself).
 	Peers   []Peer `json:"peers,omitempty"`
 	PartyOK bool   `json:"partyOk,omitempty"`
+	// This TV's sleep timer: when it turns off (unix ms), or at the end of the video.
+	SleepAt  int64 `json:"sleepAt,omitempty"`
+	SleepEnd bool  `json:"sleepEnd,omitempty"`
 }
 
 // Peer is a linked TV, as the overlay lists it.

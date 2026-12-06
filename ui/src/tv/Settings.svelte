@@ -586,6 +586,14 @@
           onclick={delayMenu}
         />
         <SettingRow
+          label="Music in every room"
+          detail="Everything this TV plays — Spotify, AirPlay, music — plays on every linked TV too, in step."
+          onclick={async () => {
+            const r = await attempt(api.partyMusic(), "Couldn't start it");
+            if (r) toast('Music in every room', r.notReached.length ? `Couldn't reach ${r.notReached.join(', ')}` : 'Every TV plays this TV\'s music now.');
+          }}
+        />
+        <SettingRow
           label="Line up the sound"
           detail="Every linked TV plays the same click each second. Change a TV's sound delay (in its menu, or on the phone) until the clicks sound like one."
           onclick={soundCheck}

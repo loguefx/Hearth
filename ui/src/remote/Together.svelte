@@ -3,7 +3,7 @@
   // delay; adding TVs; the sound check; and this phone as headphones.
   import { onDestroy } from 'svelte';
   import { api, type PartyInfo, type PartyMember, type PartySwitch, type PartyTrack } from '../lib/api';
-  import { PartyListener } from './partyListen';
+  import { PartyClock, PartyListener, parseVTT } from './partyListen';
 
   let { note }: { note: (msg: string) => void } = $props();
 
@@ -62,6 +62,60 @@
   }
 
   // --- this phone as headphones ---
+  // --- sleep timers ---
+  function sleepLabel(m: PartyMember) {
+    if (m.sleepEnd) return 'At the end';
+    if (m.sleepAt) return `In ${Math.max(0, Math.round((m.sleepAt - Date.now()) / 60000))} min`;
+    return 'Off';
+  }
+  function setSleep(m: PartyMember, v: string) {
+    if (v === 'end') set(m, { sleepEnd: true });
+    else set(m, { sleep: +v });
+  }
+
+  // --- subtitles on this phone ---
+  const textSubs = $derived(subs.filter((t) => ['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'mov_text', 'text'].includes(t.codec ?? '')));
+  let capTrack = $state(0);
+  $effect(() => {
+    if (!textSubs.some((t) => t.id === capTrack) && textSubs.length) capTrack = textSubs[0].id;
+  });
+  let cues = $state<[number, number, string][] | null>(null);
+  let capText = $state('');
+  let capSize = $state(+(localStorage.getItem('sb-cap-size') ?? 1.6));
+  let capLoading = $state(false);
+  let clock: PartyClock | null = null;
+  let capTimer: ReturnType<typeof setInterval> | null = null;
+  async function startCaptions() {
+    const track = capTrack || textSubs[0]?.id;
+    if (!track) return;
+    capLoading = true;
+    try {
+      const res = await fetch(`/api/party/subs?track=${track}`, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+      const list = parseVTT(await res.text());
+      clock = new PartyClock();
+      clock.onView = (v) => !v && stopCaptions();
+      await clock.start();
+      cues = list;
+      capTimer = setInterval(() => {
+        const t = clock!.pos();
+        capText = cues?.filter(([a, b]) => t >= a && t < b).map((c) => c[2]).join('\n') ?? '';
+      }, 100);
+    } catch (e) {
+      note((e as Error).message);
+    }
+    capLoading = false;
+  }
+  function stopCaptions() {
+    if (capTimer) clearInterval(capTimer);
+    clock?.stop();
+    clock = null;
+    cues = null;
+    capText = '';
+  }
+  $effect(() => localStorage.setItem('sb-cap-size', String(capSize)));
+  onDestroy(stopCaptions);
+
   const ear = new PartyListener();
   if (location.hash.includes('debug')) (window as unknown as { hearthEar: PartyListener }).hearthEar = ear;
   let hearing = $state<'' | 'waiting' | 'playing' | 'paused'>('');
@@ -105,6 +159,12 @@
         <button class="chip" disabled={!!busy} onclick={() => act('add', () => api.partyAdd(t.id), `Asking ${t.name}…`)}>+ {t.name}</button>
       {/each}
     </div>
+    <p class="dim">Or carry on in another room, without a gap:</p>
+    <div class="chips">
+      {#each info.tvs as t (t.id)}
+        <button class="chip" disabled={!!busy} onclick={() => act('move', () => api.partyMove(t.id), `Carrying on in ${t.name}`)}>→ {t.name}</button>
+      {/each}
+    </div>
   {:else if !info.nearby.length}
     <p class="dim">
       {info.tvs.length
@@ -114,6 +174,11 @@
   {/if}
   {#if info.tvs.length}
     <section class="card">
+      <p class="title small-title">🎵 Music in every room</p>
+      <p class="dim small">Everything this TV plays — Spotify, AirPlay, music — plays on the other TVs too, in step. Turn any TV's sound off or down here.</p>
+      <button class="btn wide" disabled={!!busy} onclick={() => act('music', () => api.partyMusic(), 'Music is on every TV')}>Play this TV's music everywhere</button>
+    </section>
+    <section class="card">
       <p class="title small-title">Line up the sound</p>
       <p class="dim small">Every TV plays the same click each second. Change each TV's sound delay here until the clicks sound like one.</p>
       <button class="btn wide" disabled={!!busy} onclick={() => act('check', () => api.partySoundCheck(), 'Sound check started')}>Start the sound check</button>
@@ -121,11 +186,11 @@
   {/if}
 {:else}
   <section class="card">
-    <p class="dim small">{p.kind === 'check' ? 'Sound check' : p.hostId === info.me ? 'Hosting on this TV' : `Hosted by ${p.hostName}`}{p.note ? ` · ${p.note}` : ''}</p>
+    <p class="dim small">{p.kind === 'check' ? 'Sound check' : p.kind === 'room' ? 'Music in every room' : p.hostId === info.me ? 'Hosting on this TV' : `Hosted by ${p.hostName}`}{p.note ? ` · ${p.note}` : ''}</p>
     <p class="title">{p.title}</p>
     <div class="row">
       <button class="btn primary" onclick={() => act('', () => api.partyControl('toggle'))}>{p.state.playing ? 'Pause' : 'Play'} for everyone</button>
-      {#if p.kind !== 'check'}
+      {#if p.kind !== 'check' && p.kind !== 'room'}
         <button class="btn" onclick={() => act('', () => api.key('replay'))}>What did they say?</button>
       {/if}
     </div>
@@ -138,7 +203,9 @@
         {#if m.waiting}<span class="dim small"> · loading…</span>{/if}
       </p>
       <div class="row">
-        <button class="toggle" class:on={m.video} onclick={() => set(m, { video: !m.video })}>Picture {m.video ? 'on' : 'off'}</button>
+        {#if p.kind !== 'room' && p.kind !== 'check'}
+          <button class="toggle" class:on={m.video} onclick={() => set(m, { video: !m.video })}>Picture {m.video ? 'on' : 'off'}</button>
+        {/if}
         <button class="toggle" class:on={m.sound} onclick={() => set(m, { sound: !m.sound })}>Sound {m.sound ? 'on' : 'off'}</button>
       </div>
       <label class="line">
@@ -176,6 +243,21 @@
         </span>
       </div>
       <button class="link" onclick={() => set(m, { delayAuto: true })} disabled={m.delayAuto}>{m.delayAuto ? 'Automatic (from the TV)' : 'Back to automatic'}</button>
+      <label class="line">
+        <span>Sleep timer</span>
+        <select value={m.sleepEnd ? 'end' : ''} onchange={(e) => setSleep(m, (e.target as HTMLSelectElement).value)}>
+          <option value="">{sleepLabel(m)}</option>
+          <option value="0">Off</option>
+          <option value="15">15 minutes</option>
+          <option value="30">30 minutes</option>
+          <option value="60">1 hour</option>
+          <option value="90">1½ hours</option>
+          <option value="end">At the end of this</option>
+        </select>
+      </label>
+      {#if m.id !== info.me && p.members.some((x) => x.id === info!.me)}
+        <button class="link" onclick={() => act('move', () => api.partyMove(m.id), `Carrying on in ${m.name}`)}>Carry on only in {m.name} (this TV stops)</button>
+      {/if}
     </section>
   {/each}
 
@@ -185,6 +267,31 @@
         <button class="chip" disabled={!!busy} onclick={() => act('add', () => api.partyAdd(t.id), `Asking ${t.name}…`)}>+ {t.name}</button>
       {/each}
     </div>
+  {/if}
+
+  {#if textSubs.length}
+    <section class="card">
+      <p class="title small-title">💬 Subtitles on this phone</p>
+      {#if cues}
+        <div class="caption" style="font-size: {capSize}rem">{capText || ' '}</div>
+        <div class="row">
+          <button class="btn" onclick={() => (capSize = Math.max(1, capSize - 0.2))}>A−</button>
+          <button class="btn" onclick={() => (capSize = Math.min(3.2, capSize + 0.2))}>A+</button>
+          <button class="btn" onclick={stopCaptions}>Stop</button>
+        </div>
+      {:else}
+        <p class="dim small">The subtitles show here, in step, while the TV stays clean.</p>
+        {#if textSubs.length > 1}
+          <label class="line">
+            <span>Language</span>
+            <select bind:value={capTrack}>
+              {#each textSubs as t (t.id)}<option value={t.id}>{trackName(t)}</option>{/each}
+            </select>
+          </label>
+        {/if}
+        <button class="btn wide" disabled={capLoading} onclick={startCaptions}>{capLoading ? 'Getting the subtitles…' : 'Show subtitles here'}</button>
+      {/if}
+    </section>
   {/if}
 
   {#if p.kind !== 'check'}
@@ -332,6 +439,9 @@
     align-items: stretch;
     gap: 0.4rem;
   }
+  .line.stacked > span:first-child {
+    flex: none; /* (in a column the label's width would become its height) */
+  }
   .stepper {
     display: flex;
     align-items: center;
@@ -348,6 +458,20 @@
   .stepper b {
     min-width: 4.2rem;
     text-align: center;
+  }
+  .caption {
+    min-height: 6.5rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    white-space: pre-line;
+    font-weight: 600;
+    line-height: 1.3;
+    padding: 0.5rem;
+    border-radius: 0.9rem;
+    background: #000;
+    color: #fff;
   }
   .link {
     align-self: flex-start;

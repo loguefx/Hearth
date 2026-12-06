@@ -30,6 +30,20 @@ func NewRelay(url string, onIdle func()) *Relay {
 	return &Relay{URL: url, Backlog: 6 << 20, OnIdle: onIdle, subs: map[chan []byte]struct{}{}}
 }
 
+// NewRelayFrom relays what a program writes (the whole-house music's encoder) instead of
+// a URL. Start it with StartFrom.
+func NewRelayFrom(onIdle func()) *Relay {
+	return &Relay{Backlog: 256 << 10, OnIdle: onIdle, subs: map[chan []byte]struct{}{}}
+}
+
+// StartFrom relays body (closed when the relay stops); stop cancels its producer.
+func (r *Relay) StartFrom(body io.ReadCloser, stop func()) {
+	r.mu.Lock()
+	r.cancel = stop
+	r.mu.Unlock()
+	go r.pump(body)
+}
+
 // Start opens the upstream stream.
 func (r *Relay) Start() error {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -62,8 +76,8 @@ func (e *statusErr) Error() string { return "the tuner answered " + e.s }
 func (r *Relay) pump(body io.ReadCloser) {
 	defer body.Close()
 	for {
-		buf := make([]byte, 188*350) // whole transport-stream packets, ~64 KB
-		n, err := io.ReadAtLeast(body, buf, len(buf))
+		buf := make([]byte, 188*350) // up to ~64 KB: whatever has arrived (a slow stream isn't held back)
+		n, err := body.Read(buf)
 		if n > 0 {
 			r.publish(buf[:n])
 		}

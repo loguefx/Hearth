@@ -408,6 +408,9 @@ local function say(t)
   mp.add_timeout(4.1, render)
 end
 
+-- hearthd's short messages ("Turning off in 1 minute").
+mp.register_script_message('hearth-say', function(t) say(t) end)
+
 -- hearthd sends the party (Watch together between Hearth TVs) whenever it changes.
 mp.register_script_message('hearth-party', function(json)
   party = utils.parse_json(json)
@@ -661,6 +664,21 @@ open_member = function(id, sel)
   end
   items[#items + 1] = { label = 'Sound delay', value = (m.delay or 0) .. ' ms' .. (m.delayAuto and ' · auto' or ''),
     run = function() delay_menu() return true end }
+  local sat = #items + 1
+  local sl = m.sleepEnd and 'At the end' or ((m.sleepAt or 0) > 0 and ('In ' .. math.max(0, math.floor((m.sleepAt / 1000 - os.time()) / 60 + 0.5)) .. ' min') or 'Off')
+  items[#items + 1] = { label = 'Sleep timer', value = sl, run = function()
+    local function pick(v, label)
+      return { label = label, run = function()
+        msg('party-switch', id, 'sleep', v)
+        if v == 'end' then m.sleepEnd, m.sleepAt = true, 0 else m.sleepEnd, m.sleepAt = false, (tonumber(v) > 0 and (os.time() + tonumber(v) * 60) * 1000 or 0) end
+        open_member(id, sat)
+        return true
+      end }
+    end
+    open_list('Sleep timer · ' .. m.name, { pick('0', 'Off'), pick('15', '15 minutes'), pick('30', '30 minutes'),
+      pick('60', '1 hour'), pick('90', '1½ hours'), pick('end', 'At the end of this') }, function() open_member(id, sat) end)
+    return true
+  end }
   open_list(m.name .. (id == party.me and ' · this TV' or ''), items, function() open_party() end, sel or 1)
 end
 
@@ -691,6 +709,37 @@ open_party = function()
     end
   end
   open_list('Watch together', items, function() open_main() end)
+end
+
+-- ---------- sleep timer ----------
+
+local sleep_at, sleep_end = extras.sleepAt or 0, extras.sleepEnd or false -- when this TV turns off
+mp.register_script_message('hearth-sleep', function(at, e)
+  sleep_at, sleep_end = tonumber(at) or 0, e == 'end'
+end)
+
+function sleep_label()
+  if sleep_end then return 'At the end' end
+  if sleep_at > 0 then
+    local left = math.max(0, math.floor((sleep_at / 1000 - os.time()) / 60 + 0.5))
+    return 'In ' .. left .. ' min'
+  end
+  return 'Off'
+end
+
+function open_sleep()
+  local function pick(v, label)
+    return { label = label, run = function()
+      msg('sleep', v)
+      if v == 'end' then sleep_at, sleep_end = 0, true
+      elseif v == 'off' then sleep_at, sleep_end = 0, false
+      else sleep_at, sleep_end = (os.time() + tonumber(v) * 60) * 1000, false end
+    end }
+  end
+  open_list('Sleep timer', {
+    pick('off', 'Off'), pick('15', '15 minutes'), pick('30', '30 minutes'), pick('45', '45 minutes'),
+    pick('60', '1 hour'), pick('90', '1½ hours'), pick('end', 'At the end of this'),
+  }, function() open_main() end)
 end
 
 -- ---------- "What did they say?" ----------
@@ -758,11 +807,23 @@ open_main = function()
         end },
     },
   }
+  table.insert(menu.items, { label = 'Sleep timer', value = sleep_label(), run = function() open_sleep() return true end })
+  if party or extras.partyOk then
+    for _, p in ipairs(extras.peers or {}) do
+      local inside = false
+      for _, m in ipairs(party and party.members or {}) do if m.id == p.id then inside = true end end
+      local id, name = p.id, p.name
+      table.insert(menu.items, { label = 'Carry on in ' .. name, value = 'no gap', run = function()
+        msg('party-move', id)
+        say((inside and '' or 'Starting ') .. name .. '… this TV leaves once it\'s in step')
+      end })
+    end
+  end
   if party or (extras.partyOk and extras.peers and #extras.peers > 0) then
     table.insert(menu.items, 2, { label = 'Watch together', value = party and (#(party.members or {}) .. ' TVs') or '',
       run = function() open_party() return true end })
   end
-  if extras.move and not party then -- other Hearth TVs are linked
+  if extras.move and not party and not extras.partyOk then -- other Hearth TVs are linked
     table.insert(menu.items, { label = 'Move to another TV', run = function()
       -- hearthd asks which TV, and it carries on there from this exact second.
       local f = io.open(opts.extras .. '.move', 'w')
