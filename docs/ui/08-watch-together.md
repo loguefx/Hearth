@@ -2,6 +2,14 @@
 
 One feature, every app: several Hearth TVs play the same thing at the same moment.
 
+**One Hearth box hosts, the others join** — like a Jellyfin server and its apps. The host is
+the TV where you pressed "Watch together"; it owns the party, and for everything Hearth plays
+itself (Jellyfin, local files, Live TV) it is also the **source of the video and audio**:
+joining TVs play the host's stream and need no Jellyfin login, tuner or file access of their
+own. Every other Hearth box on the network sees the party as soon as it starts and can join
+from Home. Each TV's **video and sound can be switched on or off** from the TV, the phone
+remote or any web browser.
+
 - **Same house, "one screen":** the TVs in your home act as one TV. Start something on the
   living-room TV, add the kitchen and bedroom TVs, and they all play it in lock-step. Any
   remote or phone controls all of them; Continue watching is updated once, for one profile.
@@ -18,9 +26,11 @@ through your homelab's HTTPS (no third-party service); no chat/reactions/voice f
 
 ## What it can't do (on purpose)
 
-- **It never forwards one TV's picture to another.** Netflix, Hulu, Disney+, Max, Prime and
-  YouTube TV protect their video so it can't be captured and resent, and getting around that
-  is off-limits. Every TV streams its own copy.
+- **The host can be the source only for what Hearth plays itself.** Netflix, Hulu, Disney+,
+  Max, Prime and YouTube TV protect their video so it can't be captured and resent (Chromium
+  shows black), and getting around that is off-limits. For those, the host still runs the
+  party and everyone joins it the same way, but each TV streams its own copy on the same
+  account and the host keeps them in step. To you it looks the same.
 - **So every TV counts as a stream on that subscription.** Hearth knows the usual limits and
   warns before a TV joins if you'd go over (it can't see your plan, so it asks once and
   remembers):
@@ -35,8 +45,8 @@ through your homelab's HTTPS (no third-party service); no chat/reactions/voice f
   | Prime Video | 3 |
   | Jellyfin, YouTube, Live TV | no limit from Hearth's side |
 
-- **Live TV from an HDHomeRun is the exception:** that signal is yours, so the first TV
-  shares its tuner with the others and the whole house uses one tuner.
+- **Jellyfin, local files and Live TV are streamed by the host:** one Jellyfin session, one
+  HDHomeRun tuner, one copy of the file for the whole house.
 - **Each TV must be signed in to the service.** A TV that isn't shows "Sign in to Netflix to
   join" with the phone-assisted sign-in.
 
@@ -94,6 +104,30 @@ A side panel over the paused video. TVs in the house are listed first: one press
 - The stream line appears only for services with limits. At the limit, "add" turns into
   "Hulu allows 2 at once" and the row is dimmed.
 
+### Seen on every other Hearth TV
+
+The moment a box hosts, every other Hearth box on the network shows it, without anyone
+sending an invite. On Home it's the first thing in the banner area:
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────┐
+│   Good evening                              ( ⌕ Search ) ( ⚙ Settings )   8:42    │
+│                                                                                    │
+│   ┌────────────────────────────────────────────────────────────────────────────┐   │
+│   │  ⧉  Living room is hosting                                                │   │
+│   │     The Bear · S3 E2 · Hulu  ·  2 TVs watching                             │   │
+│   │                                                                            │   │
+│   │     ( ▶ Join )   ( Not now )                                               │   │
+│   └────────────────────────────────────────────────────────────────────────────┘   │
+│                                                                                    │
+│   Apps                                                                             │
+│   ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐     │
+```
+
+If the TV is busy playing something else, a small toast instead: "Living room is hosting
+The Bear — Join from Home". Parties from linked boxes in the house only; friends' parties
+need a code.
+
 ### On the TV that's added
 
 No prompt by default (it's your house); the TV wakes, shows a short card, then the video
@@ -128,6 +162,42 @@ A small badge in the corner for 4 seconds after any change (someone joined, some
 
 Pause, seek, next episode, subtitles-off etc. from **any** TV's remote or any phone apply to
 the whole group (subtitles and volume stay per TV). The pause screen shows who is in it.
+
+### Video and sound on each TV
+
+Every TV in the party has two switches: **Video** and **Sound**. Any combination works —
+a kitchen TV with video and no sound, a bedroom TV with sound only (screen off, so it acts
+as a speaker in step with the others), or both on. Defaults: both on.
+
+They can be changed from:
+- **the TV:** the Watch Together panel, on that TV's row;
+- **the phone remote:** a Watch Together tab, for every TV at once;
+- **any web browser:** `http://<tv name>.local/` → Watch together (same page as the phone).
+
+Phone / browser:
+
+```
+┌──────────────────────────────────┐
+│  Watch together                  │
+│  The Bear · S3 E2 · Hulu         │
+│  ━━━━━━━━━━●──────  18:42        │
+│      ⏮     ❚❚     ⏭              │
+│                                  │
+│  Living room  (host)             │
+│    Video ●━━   Sound ●━━   🔉▬▬▬ │
+│  Kitchen                         │
+│    Video ●━━   Sound ━━○   🔉▬── │
+│  Bedroom                         │
+│    Video ━━○   Sound ●━━   🔉▬▬─ │
+│                                  │
+│  ( Add a TV )   ( End party )    │
+└──────────────────────────────────┘
+```
+
+- **Video off** turns that TV's screen off (CEC standby of the picture, or DPMS when the TV
+  doesn't support it) and, for host-streamed sources, stops decoding video on that box.
+- **Sound off** mutes that box (its own volume is kept for when it's switched back on).
+- Volume sliders are per TV; play/pause/seek are for everyone.
 
 ### Inviting friends
 
@@ -204,6 +274,13 @@ One TV is the **host** (the one you started on). The host runs the party inside 
                                  └───────────┘
 ```
 
+- **Host as source:** for Jellyfin, local files and Live TV the host opens the stream once
+  and serves it to members over the LAN (`/party/stream`, the same bytes it plays, no
+  re-encode). Members play it in mpv; the host also answers seeks within it. Friends get the
+  same stream through the homelab address (or their own guest Jellyfin session if your
+  upload is too slow for the file's bitrate — Hearth checks).
+- **Discovery:** the host announces the party over the same SSDP the boxes already use to
+  find each other, and every linked box shows it on Home.
 - **Members** talk to the host over one WebSocket: same-house TVs over the existing peer link
   (already paired and authenticated), friends over `wss://` through your homelab.
 - **State** is one small record the host owns:
@@ -226,8 +303,8 @@ One TV is the **host** (the one you started on). The host runs the party inside 
 
 | Source | How each TV plays it | How Hearth controls it | Expected sync |
 |---|---|---|---|
-| Jellyfin, local files | mpv (Hearth's player) | mpv IPC: `speed`, `seek`, `pause` | ±10 ms |
-| Live TV (HDHomeRun) | mpv; host shares its tuner stream over the LAN | as above | ±20 ms |
+| Jellyfin, local files | mpv, playing the **host's stream** | mpv IPC: `speed`, `seek`, `pause` | ±10 ms |
+| Live TV (HDHomeRun, Jellyfin Live TV) | mpv, playing the **host's stream** (one tuner) | as above | ±20 ms |
 | YouTube, YouTube TV, Twitch, Tubi, Pluto | Chromium app | extension: `<video>` `playbackRate` / `currentTime` | ±20–40 ms |
 | Hulu, Disney+, Max, Prime, Peacock, Paramount+ | Chromium app | extension site adapters (some sites break if the video is moved by script, so they use the site's own player calls) | ±40–100 ms |
 | Netflix | Chromium app | Netflix's own player API (moving the `<video>` directly shows an error) | ±50–150 ms |
@@ -251,7 +328,7 @@ position, with everyone held at the slowest TV's delay.
 - **Invites:** a random 6-character code mapped to a 128-bit token, valid until the party
   ends, single-party only, and revocable from the panel. Joining only allows controlling and
   following *this* party — no other API is reachable through `/party/`.
-- **Jellyfin guests** are created through your Jellyfin admin API with access to just that item
+- **Jellyfin guests** (only when the host's upload can't carry the stream) are created through your Jellyfin admin API with access to just that item
   (and the rest of the season for "next episode"), no downloads, deleted at the end.
 - Nothing else in the house is exposed; if the homelab isn't set up, Invite friends says how.
 
@@ -265,13 +342,14 @@ TV goes back to its own profile when it leaves.
 
 ## Build order
 
-1. **Party engine (same house, mpv sources):** host/member over the peer link, clock sync,
-   drift correction; Jellyfin + local files + Live TV with a shared tuner. Testable in the VM
-   with two `hearthd`s.
+1. **Party engine (same house, mpv sources):** host/member over the peer link, discovery,
+   clock sync, drift correction, host streaming Jellyfin + local files + Live TV, per-TV
+   video/sound switches. Testable in the VM with two `hearthd`s.
 2. **Web apps:** extension sync bridge + site adapters (YouTube/YouTube TV first, then Hulu,
    Disney+, Max, Prime, Peacock, Paramount+, Netflix), ads and live handling, stream-limit
    warnings.
-3. **Screens:** pause-screen button, panel, join card, badge, Settings.
+3. **Screens:** pause-screen button, panel, Home "is hosting" banner, join card, badge,
+   phone/browser Watch Together page, Settings.
 4. **Friends:** `/party/` endpoint, invites + QR + code entry, homelab address test, service
    check, Jellyfin guests (SyncPlay bridge for Jellyfin's own apps).
 5. **Real-hardware check (you):** two or three TVs in earshot, each service, with ads.
