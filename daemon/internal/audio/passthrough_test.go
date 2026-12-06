@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 const avr = `monitor_present		1
@@ -45,5 +46,17 @@ func TestReceiver(t *testing.T) {
 	defer func() { eldGlob = old }()
 	if n, c := Receiver(); n != "DENON-AVR" || len(c) != 5 {
 		t.Fatal(n, c)
+	}
+}
+
+func TestParseSyncDelay(t *testing.T) {
+	if d := ParseSyncDelay(avr + "audio_sync_delay\t60\n"); d != 60*time.Millisecond {
+		t.Fatal(d)
+	}
+	if d := ParseSyncDelay(avr + "audio_sync_delay\t0\n"); d != 0 { // doesn't say
+		t.Fatal(d)
+	}
+	if d := ParseSyncDelay("monitor_present\t\t0\neld_valid\t\t0\naudio_sync_delay\t80\n"); d != 0 { // unplugged
+		t.Fatal(d)
 	}
 }

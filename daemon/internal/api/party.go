@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -26,6 +27,8 @@ import (
 	"sync"
 	"time"
 
+	"hearth/internal/audio"
+	"hearth/internal/config"
 	"hearth/internal/party"
 	"hearth/internal/peers"
 	"hearth/internal/player"
@@ -76,6 +79,8 @@ type follower struct {
 	switch_ party.Member
 	synced  bool // reached the timeline once (from then on, buffering pauses the group)
 	count   int  // TVs in the party, as last shown on the player's overlay
+	settle  bool // corrected something: fine-tune until within a millisecond
+	smooth  party.Smoother
 	waitRp  bool // last "waiting" we reported
 	ready   bool
 }
@@ -175,15 +180,21 @@ func (s *Server) hostParty() (party.View, error) {
 	if src == nil || !playing || n.Title != src.Title {
 		return party.View{}, errors.New("Watch together starts from something playing in Jellyfin, your own files or Live TV")
 	}
+	return s.hostWith(*src, n.Position)
+}
+
+// hostWith starts a party of src from pos (seconds).
+func (s *Server) hostWith(src partySource, pos float64) (party.View, error) {
 	st := s.Settings.Get()
+	delay, auto := s.soundDelay()
 	h := &hostParty{
-		key: randKey(), src: *src, startPending: true,
+		key: randKey(), src: src, startPending: true,
 		waiting: map[string]bool{}, subs: map[chan party.View]string{},
 		view: party.View{
 			ID: randHex(12), HostID: s.Peers.Self(), HostName: st.TVName,
 			Kind: src.Kind, Title: src.Title, Artwork: src.Artwork, Live: src.Kind == "live",
-			State:   party.State{Pos: n.Position, At: hostNow()},
-			Members: []party.Member{{ID: s.Peers.Self(), Name: st.TVName, Host: true, Video: true, Sound: true, Volume: 100}},
+			State:   party.State{Pos: pos, At: hostNow()},
+			Members: []party.Member{{ID: s.Peers.Self(), Name: st.TVName, Host: true, Video: true, Sound: true, Volume: 100, Delay: delay, DelayAuto: auto}},
 		},
 	}
 	h.view.Stream = "/party/stream/" + h.key
@@ -266,6 +277,9 @@ func (s *Server) partyStream(w http.ResponseWriter, r *http.Request) {
 		h.relay.ServeHTTP(w, r)
 	case "local":
 		http.ServeFile(w, r, h.src.ID)
+	case "check":
+		w.Header().Set("Content-Type", "audio/wav")
+		http.ServeContent(w, r, "sound-check.wav", time.Time{}, party.NewSoundCheck())
 	case "jellyfin":
 		target, err := url.Parse(s.Jellyfin.StreamURL(h.src.ID))
 		if err != nil {
@@ -305,7 +319,9 @@ func (s *Server) partyFeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !slices.ContainsFunc(h.view.Members, func(m party.Member) bool { return m.ID == id }) {
-		h.view.Members = append(h.view.Members, party.Member{ID: id, Name: p.Name, Video: true, Sound: true, Volume: 100})
+		delay, _ := strconv.Atoi(r.URL.Query().Get("delay"))
+		h.view.Members = append(h.view.Members, party.Member{ID: id, Name: p.Name, Video: true, Sound: true, Volume: 100,
+			Delay: max(0, min(500, delay)), DelayAuto: r.URL.Query().Get("auto") == "1"})
 		s.Log.Info("joined watch together", "tv", p.Name)
 		go s.announceNow("")
 	}
@@ -458,15 +474,24 @@ func (s *Server) setWaitingLocked(id string, waiting bool, pos float64) {
 // partyReport (from a member TV): buffering or not.
 func (s *Server) partyReport(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Member  string
-		Waiting bool
-		Left    bool // it left the party
+		Member    string
+		Waiting   bool
+		Left      bool // it left the party
+		Delay     *int // its sound delay changed (ms)
+		DelayAuto bool
 	}
 	if !readJSON(w, r, &req) {
 		return
 	}
 	s.pt.mu.Lock()
-	if h := s.pt.host; h != nil && req.Left && req.Member != h.view.HostID {
+	if h := s.pt.host; h != nil && req.Delay != nil {
+		for i := range h.view.Members {
+			if h.view.Members[i].ID == req.Member {
+				h.view.Members[i].Delay, h.view.Members[i].DelayAuto = *req.Delay, req.DelayAuto
+			}
+		}
+		s.publishLocked()
+	} else if h := s.pt.host; h != nil && req.Left && req.Member != h.view.HostID {
 		h.view.Members = slices.DeleteFunc(h.view.Members, func(m party.Member) bool { return m.ID == req.Member })
 		s.setWaitingLocked(req.Member, false, 0)
 		s.publishLocked()
@@ -723,12 +748,34 @@ func (s *Server) partyStep(ctx context.Context, f *follower) bool {
 	if v.Live {
 		plan = party.PlanLive
 	}
-	st := plan(v.State, now, pos, paused)
+	// Play early by this TV's sound delay, so its speakers sound with everyone else's.
+	timeline := v.State
+	for _, m := range v.Members {
+		if m.ID == s.Peers.Self() {
+			timeline = timeline.Early(time.Duration(m.Delay) * time.Millisecond)
+		}
+	}
+	// Decide on the last couple of seconds of readings, not one (they jitter by a few ms).
+	raw := party.Diff(timeline, now, pos)
+	if paused && !v.State.Playing {
+		f.smooth.Reset()
+	}
+	d, sure := f.smooth.Add(timeline, raw)
+	if !sure && v.State.Playing && !paused {
+		return true
+	}
+	if sure {
+		pos += d - raw // the steady reading
+	}
+	st := plan(timeline, now, pos, paused)
 	if dbg := os.Getenv("HEARTH_PARTY_DEBUG"); dbg != "" {
-		s.Log.Info("party step", "pos", pos, "want", v.State.Expected(now), "paused", paused, "buffering", buffering, "step", fmt.Sprintf("%+v", st))
+		s.Log.Info("party step", "pos", pos, "want", timeline.Expected(now), "paused", paused, "buffering", buffering, "step", fmt.Sprintf("%+v", st))
+	}
+	if st.Seek || st.Pause || st.Unpause {
+		f.smooth.Reset()
 	}
 	if st.Seek {
-		f.synced = false
+		f.synced, f.settle = false, true
 		_ = s.Player.Command("set_property", "pause", true)
 		_ = s.Player.Command("seek", st.SeekTo, "absolute+exact")
 		return true
@@ -736,9 +783,49 @@ func (s *Server) partyStep(ctx context.Context, f *follower) bool {
 	if st.Pause {
 		_ = s.Player.Command("set_property", "pause", true)
 	}
-	if st.Speed != 0 && st.Speed != f.speed {
+	// Once catching up, keep at it until within a millisecond (not just "close enough"):
+	// two rooms in earshot shouldn't be even a few ms apart.
+	d = party.Diff(timeline, now, pos)
+	if st.Pause || st.Unpause || st.Speed != 1 {
+		f.settle = true
+	}
+	if f.settle && st.Speed == 1 && !st.Pause && !st.Unpause && !paused && v.State.Playing {
+		if math.Abs(d) > party.Settle {
+			st.Speed = party.Nudge(d)
+		} else {
+			f.settle = false
+		}
+	}
+	if st.Speed != 0 && st.Speed != 1 && !st.Pause && !st.Unpause && !paused {
+		// Run faster or slower for exactly as long as the gap needs, then back to normal and
+		// measure again. (Steering by feedback overshoots: the readings lag, and the speakers
+		// hear a speed change only after the sound already queued for them. That delay hits
+		// the start and the end of a timed correction alike, so it cancels out.)
+		run := time.Duration(math.Abs(d) / math.Abs(st.Speed-1) * float64(time.Second))
 		_ = s.Player.Command("set_property", "speed", st.Speed)
 		f.speed = st.Speed
+		aborted := false
+		select {
+		case <-ctx.Done():
+			return false
+		case <-f.changed: // the group did something meanwhile
+			aborted = true
+		case <-time.After(run):
+		}
+		_ = s.Player.Command("set_property", "speed", 1.0)
+		f.speed = 1
+		f.smooth.Reset() // the readings from before don't apply any more
+		if aborted {
+			select {
+			case f.changed <- struct{}{}:
+			default:
+			}
+		}
+		return true
+	}
+	if f.speed != 1 {
+		_ = s.Player.Command("set_property", "speed", 1.0)
+		f.speed = 1
 	}
 	if st.Unpause {
 		if st.Wait > 0 {
@@ -926,7 +1013,12 @@ func (s *Server) readFeed(ctx context.Context, p peers.Peer, views chan party.Vi
 	lost := time.Time{}
 	sentFirst := false
 	for ctx.Err() == nil {
-		req, _ := http.NewRequestWithContext(ctx, "GET", strings.TrimSuffix(p.URL, "/")+"/api/party/feed?member="+url.QueryEscape(s.Peers.Self()), nil)
+		delay, auto := s.soundDelay()
+		q := url.Values{"member": {s.Peers.Self()}, "delay": {strconv.Itoa(delay)}}
+		if auto {
+			q.Set("auto", "1")
+		}
+		req, _ := http.NewRequestWithContext(ctx, "GET", strings.TrimSuffix(p.URL, "/")+"/api/party/feed?"+q.Encode(), nil)
 		req.AddCookie(&http.Cookie{Name: "sb_token", Value: p.Token})
 		resp, err := client.Do(req)
 		if err == nil && resp.StatusCode == http.StatusOK {
@@ -1242,9 +1334,22 @@ func (s *Server) partySwitch(w http.ResponseWriter, r *http.Request) {
 		Video  *bool  `json:"video,omitempty"`
 		Sound  *bool  `json:"sound,omitempty"`
 		Volume *int   `json:"volume,omitempty"`
+		// Sound delay (ms) of that TV, or back to what the TV reports (delayAuto).
+		Delay     *int `json:"delay,omitempty"`
+		DelayAuto bool `json:"delayAuto,omitempty"`
 	}
 	if !readJSON(w, r, &req) {
 		return
+	}
+	if req.Delay != nil || req.DelayAuto { // each TV keeps its own delay: tell that TV
+		if err := s.setMemberDelay(r.Context(), req.Member, req.Delay, req.DelayAuto); err != nil {
+			jsonErr(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		if req.Video == nil && req.Sound == nil && req.Volume == nil {
+			ok(w)
+			return
+		}
 	}
 	s.pt.mu.Lock()
 	h := s.pt.host
@@ -1283,4 +1388,132 @@ func (s *Server) partySwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w)
+}
+
+// --- sound delay ---
+
+// soundDelay is how late this TV's sound comes out (ms): the sound check's value, or what
+// the TV reports over HDMI.
+func (s *Server) soundDelay() (ms int, auto bool) {
+	if d := s.Settings.Get().SoundDelay; d != nil {
+		return *d, false
+	}
+	return int(audio.OutputDelay().Milliseconds()), true
+}
+
+// setMemberDelay changes a TV's sound delay: this TV's directly, another TV's by asking it
+// (through the host when we're a member).
+func (s *Server) setMemberDelay(ctx context.Context, member string, delay *int, auto bool) error {
+	if member == s.Peers.Self() {
+		s.setMyDelay(delay, auto)
+		return nil
+	}
+	s.pt.mu.Lock()
+	hosting := s.pt.host != nil
+	s.pt.mu.Unlock()
+	body := map[string]any{"delay": delay, "auto": auto}
+	if !hosting {
+		return s.forwardToHost(ctx, "/api/party/switch", map[string]any{"member": member, "delay": delay, "delayAuto": auto})
+	}
+	p, ok := s.Peers.Get(member)
+	if !ok {
+		return errors.New("That TV isn't linked")
+	}
+	c, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err := s.Peers.Call(c, p.URL, p.Token, "POST", "/api/party/mydelay", body, nil)
+	return err
+}
+
+// partyMyDelay (from the host): set this TV's sound delay.
+func (s *Server) partyMyDelay(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Delay *int
+		Auto  bool
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	s.setMyDelay(req.Delay, req.Auto)
+	ok(w)
+}
+
+// setMyDelay saves this TV's sound delay and tells the party.
+func (s *Server) setMyDelay(delay *int, auto bool) {
+	_, _ = s.Settings.Update(func(st *config.Settings) error {
+		if auto || delay == nil {
+			st.SoundDelay = nil
+		} else {
+			d := max(0, min(500, *delay))
+			st.SoundDelay = &d
+		}
+		return nil
+	})
+	ms, isAuto := s.soundDelay()
+	s.pt.mu.Lock()
+	if h := s.pt.host; h != nil {
+		for i := range h.view.Members {
+			if h.view.Members[i].ID == s.Peers.Self() {
+				h.view.Members[i].Delay, h.view.Members[i].DelayAuto = ms, isAuto
+			}
+		}
+		s.publishLocked()
+		s.pt.mu.Unlock()
+		return
+	}
+	f := s.pt.follow
+	s.pt.mu.Unlock()
+	if f != nil {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_, _ = s.Peers.Call(ctx, f.base, f.token, "POST", "/api/party/report",
+				map[string]any{"member": s.Peers.Self(), "delay": ms, "delayAuto": isAuto}, nil)
+		}()
+	}
+}
+
+// partySoundCheck: every TV (or the ones listed) plays the same clicks in step, to line up
+// their sound delays by ear.
+func (s *Server) partySoundCheck(w http.ResponseWriter, r *http.Request) {
+	var req struct{ TVs []string }
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if _, in := s.partyView(); in {
+		s.endParty("")
+	}
+	v, err := s.hostWith(partySource{Kind: "check", ID: "check", Title: "Sound check"}, 0)
+	if err != nil {
+		jsonErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	ids := req.TVs
+	if len(ids) == 0 {
+		for _, p := range s.Peers.List() {
+			ids = append(ids, p.ID)
+		}
+	}
+	var mu sync.Mutex
+	failed := []string{}
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		p, ok := s.Peers.Get(id)
+		if !ok {
+			continue
+		}
+		wg.Add(1)
+		go func(p peers.Peer) {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			if _, err := s.Peers.Call(ctx, p.URL, p.Token, "POST", "/api/party/invite", map[string]string{"host": s.Peers.Self()}, nil); err != nil {
+				mu.Lock()
+				failed = append(failed, p.Name)
+				mu.Unlock()
+			}
+		}(p)
+	}
+	wg.Wait()
+	writeJSON(w, map[string]any{"party": v.ID, "notReached": failed})
 }

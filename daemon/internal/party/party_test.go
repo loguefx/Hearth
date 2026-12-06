@@ -3,6 +3,7 @@ package party
 import (
 	"bytes"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -55,15 +56,15 @@ func TestPlan(t *testing.T) {
 		paused bool
 		check  func(Step) bool
 	}{
-		{"in step", play, 100.003, false, func(s Step) bool { return s.Speed == 1 && !s.Seek && !s.Pause }},
-		{"a bit behind: faster", play, 99.9, false, func(s Step) bool { return s.Speed > 1 && s.Speed <= 1+MaxNudge }},
-		{"a bit ahead: slower", play, 100.1, false, func(s Step) bool { return s.Speed < 1 && s.Speed >= 1-MaxNudge }},
+		{"in step", play, 100.002, false, func(s Step) bool { return s.Speed == 1 && !s.Seek && !s.Pause }},
+		{"a bit behind: faster", play, 99.97, false, func(s Step) bool { return s.Speed > 1 && s.Speed <= 1+MaxNudge }},
+		{"a bit ahead: slower", play, 100.03, false, func(s Step) bool { return s.Speed < 1 && s.Speed >= 1-MaxNudge }},
 		{"far behind: jump ahead", play, 90, false, func(s Step) bool { return s.Seek && s.SeekTo == 100+SeekLead && s.Pause }},
 		{"ahead: wait", play, 100.8, false, func(s Step) bool {
 			return s.Pause && s.Unpause && s.Wait > 790*time.Millisecond && s.Wait < 810*time.Millisecond
 		}},
 		{"paused ahead (after a jump): wait", play, 101.5, true, func(s Step) bool { return !s.Pause && s.Unpause && s.Wait > time.Second }},
-		{"paused slightly behind: go", play, 99.95, true, func(s Step) bool { return s.Unpause && s.Wait == 0 }},
+		{"paused slightly behind: go", play, 99.97, true, func(s Step) bool { return s.Unpause && s.Wait == 0 }},
 		{"start time ahead: wait for it", State{Playing: true, Pos: 100, At: now.Add(400 * time.Millisecond).UnixNano()}, 100, true, func(s Step) bool {
 			return s.Unpause && s.Wait > 390*time.Millisecond && s.Wait < 410*time.Millisecond
 		}},
@@ -127,5 +128,61 @@ func TestRelay(t *testing.T) {
 	}
 	if upstreamHits != 1 {
 		t.Fatal("upstream opened", upstreamHits, "times")
+	}
+}
+
+// The sound check is a proper WAV whose clicks fall exactly on each second.
+func TestSoundCheck(t *testing.T) {
+	sc := NewSoundCheck()
+	b, err := io.ReadAll(io.LimitReader(sc, 44+48000*2*2))
+	if err != nil || string(b[:4]) != "RIFF" || string(b[8:12]) != "WAVE" {
+		t.Fatal(err)
+	}
+	at := func(sample int) int16 { o := 44 + sample*2; return int16(uint16(b[o]) | uint16(b[o+1])<<8) }
+	loud := func(from, to int) bool {
+		for i := from; i < to; i++ {
+			if at(i) > 1000 || at(i) < -1000 {
+				return true
+			}
+		}
+		return false
+	}
+	if !loud(0, 192) || loud(200, 48000) || !loud(48000, 48192) {
+		t.Fatal("clicks aren't on the second")
+	}
+	// Seeking reads the same bytes.
+	sc.Seek(44+48000*2, io.SeekStart)
+	c := make([]byte, 100)
+	io.ReadFull(sc, c)
+	if !bytes.Equal(c, b[44+48000*2:44+48000*2+100]) {
+		t.Fatal("seek")
+	}
+}
+
+func TestNudge(t *testing.T) {
+	for _, c := range []struct{ diff, want float64 }{
+		{0.1, 0.95}, {-0.03, 1.05}, {0.01, 0.99}, {-0.006, 1.01}, {0.003, 0.998}, {-0.002, 1.002},
+	} {
+		if got := Nudge(c.diff); math.Abs(got-c.want) > 1e-9 {
+			t.Errorf("Nudge(%v) = %v, want %v", c.diff, got, c.want)
+		}
+	}
+}
+
+func TestSmoother(t *testing.T) {
+	var m Smoother
+	st := State{Playing: true, Pos: 1, At: 1}
+	if _, ok := m.Add(st, 0.002); ok {
+		t.Fatal("decided on one reading")
+	}
+	m.Add(st, 0.001)
+	if d, ok := m.Add(st, -0.074); !ok || d != 0.001 { // a bad reading doesn't count
+		t.Fatal(d, ok)
+	}
+	if d, ok := m.Add(st, 3); !ok || d != 3 { // far off: at once
+		t.Fatal(d)
+	}
+	if _, ok := m.Add(State{Pos: 5}, 0.002); ok { // new timeline: start again
+		t.Fatal("kept old readings")
 	}
 }

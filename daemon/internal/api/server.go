@@ -246,6 +246,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/party/feed", s.partyFeed)          // member TVs
 	api.HandleFunc("GET /api/party/clock", s.partyClock)
 	api.HandleFunc("POST /api/party/report", s.partyReport)
+	api.HandleFunc("POST /api/party/mydelay", s.partyMyDelay) // from the hosting TV
+	api.HandleFunc("POST /api/party/soundcheck", s.partySoundCheck)
 	api.HandleFunc("POST /api/setup/start", s.setupStart)
 	api.HandleFunc("POST /api/setup/stop", s.setupStop)
 	api.HandleFunc("GET /api/standby", s.standbyAPI)

@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Codecs, in mpv's --audio-spdif names, that the connected TV or receiver decodes.
@@ -63,6 +65,39 @@ func Receiver() (name string, codecs []string) {
 		}
 	}
 	return name, codecs
+}
+
+var syncDelayRe = regexp.MustCompile(`(?m)^audio_sync_delay\s+(\d+)\s*$`)
+
+// OutputDelay is how long the TV (or the receiver on its HDMI) takes to play sound it's
+// given, as it reports it over HDMI (its "audio latency"), or 0 when it doesn't say.
+func OutputDelay() time.Duration {
+	files, _ := filepath.Glob(eldGlob)
+	best := time.Duration(0)
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		best = max(best, ParseSyncDelay(string(b)))
+	}
+	return best
+}
+
+// ParseSyncDelay reads the reported audio delay from one ELD file (connected screens only).
+func ParseSyncDelay(text string) time.Duration {
+	if !presentRe.MatchString(text) || !validRe.MatchString(text) {
+		return 0
+	}
+	m := syncDelayRe.FindStringSubmatch(text)
+	if m == nil {
+		return 0
+	}
+	ms, _ := strconv.Atoi(m[1])
+	if ms <= 0 || ms > 500 { // 500 ms is HDMI's maximum; anything else is a bad report
+		return 0
+	}
+	return time.Duration(ms) * time.Millisecond
 }
 
 var pulseFormat = map[string]string{

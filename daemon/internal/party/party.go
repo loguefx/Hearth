@@ -38,6 +38,16 @@ type Member struct {
 	Sound   bool   `json:"sound"`
 	Volume  int    `json:"volume"` // 0–100, the player's volume on that TV
 	Waiting bool   `json:"waiting,omitempty"`
+	// Delay: how late this TV's speakers (or soundbar / receiver) play what they're given,
+	// in ms. The TV plays that much early, so every room sounds at the same moment.
+	Delay     int  `json:"delay"`
+	DelayAuto bool `json:"delayAuto,omitempty"` // Delay is what the TV reported over HDMI
+}
+
+// Early moves the timeline so a player whose sound comes out d late is heard on time.
+func (s State) Early(d time.Duration) State {
+	s.Pos += d.Seconds()
+	return s
 }
 
 // View is what everyone is told about the party.
@@ -105,9 +115,10 @@ type Step struct {
 
 // Tuning: how close is close enough, and how hard to correct.
 const (
-	InStep   = 0.005 // seconds: leave it alone
-	SeekOver = 1.0   // seconds behind: jump instead of catching up
-	WaitOver = 0.25  // seconds ahead: pause briefly instead of slowing down
+	InStep   = 0.003 // seconds: leave it alone…
+	Settle   = 0.001 // …unless already catching up: then carry on until this close
+	SeekOver = 0.15  // seconds behind: jump instead of catching up
+	WaitOver = 0.04  // seconds ahead: pause that long instead of slowing down
 	SeekLead = 1.5   // a jump lands this far ahead (opening takes time), then waits
 	MaxNudge = 0.05  // at most 5 % faster or slower (not audible)
 )
@@ -148,8 +159,36 @@ func plan(st State, now time.Time, pos float64, paused bool, lead float64) Step 
 	case abs(diff) <= InStep:
 		return Step{Speed: 1}
 	default:
-		return Step{Speed: 1 - clamp(diff/2, -MaxNudge, MaxNudge)} // close the gap over ~2 s
+		return Step{Speed: Nudge(diff)}
 	}
+}
+
+// Nudge is the playback speed that closes a gap of diff seconds. It's one of a few fixed
+// steps, so the speed changes rarely: every change makes the player rebuild its sound,
+// which costs a little time and would cancel out a correction made in tiny steps. Smaller
+// gaps get gentler steps, because a change reaches the speakers only after the sound
+// already queued for them, and a strong one would overshoot.
+func Nudge(diff float64) float64 {
+	step := 0.002
+	switch a := abs(diff); {
+	case a > 0.02:
+		step = MaxNudge
+	case a > 0.004:
+		step = 0.01
+	}
+	if diff > 0 {
+		return 1 - step // ahead: slower
+	}
+	return 1 + step
+}
+
+// Diff is how far ahead (> 0) a player at pos is of the timeline at now.
+func Diff(st State, now time.Time, pos float64) float64 {
+	want := st.Pos
+	if st.Playing {
+		want += float64(now.UnixNano()-st.At) / 1e9
+	}
+	return pos - want
 }
 
 func abs(x float64) float64 {
@@ -160,3 +199,42 @@ func abs(x float64) float64 {
 }
 
 func clamp(x, lo, hi float64) float64 { return max(lo, min(hi, x)) }
+
+// Smoother keeps the last few readings of how far a player is off, so one bad reading (the
+// audio position the player reports jumps now and then) doesn't move anything.
+type Smoother struct {
+	vals []float64
+	last State
+}
+
+// Add takes a reading for timeline st and says how far off the player really is, or false
+// while there aren't enough readings yet. A new timeline (pause, seek…) starts afresh.
+func (m *Smoother) Add(st State, diff float64) (float64, bool) {
+	if st != m.last {
+		m.vals, m.last = m.vals[:0], st
+	}
+	if abs(diff) > 0.5 { // far off (just joined, or a jump): act now
+		m.vals = m.vals[:0]
+		return diff, true
+	}
+	m.vals = append(m.vals, diff)
+	if len(m.vals) > 5 {
+		m.vals = m.vals[1:]
+	}
+	if len(m.vals) < 3 {
+		return 0, false
+	}
+	return median(m.vals), true
+}
+
+// Reset forgets the readings (after this TV jumped or paused itself).
+func (m *Smoother) Reset() { m.vals = m.vals[:0] }
+
+func median(v []float64) float64 {
+	s := append([]float64(nil), v...)
+	sort.Float64s(s)
+	if len(s)%2 == 1 {
+		return s[len(s)/2]
+	}
+	return (s[len(s)/2-1] + s[len(s)/2]) / 2
+}

@@ -292,10 +292,23 @@ One TV is the **host** (the one you started on). The host runs the party inside 
   friends) so everyone acts at the same instant.
 - **Clock sync:** NTP-style pings on the same socket (best of 8, refreshed every 30 s), so each
   member knows the host's clock to ~1 ms on a wired LAN.
-- **Staying in step:** each member compares where it is with where it should be:
-  - more than 1 s off → seek;
-  - 20 ms–1 s off → play 3–5 % faster/slower until caught up (inaudible);
-  - under 20 ms → leave it.
+- **Staying in step:** each TV compares where its *sound* is with where it should be (the
+  median of the last few readings: the player's audio position jitters by a few ms):
+  - more than 150 ms behind → jump ahead, then wait for the group;
+  - more than 40 ms ahead → pause for exactly that long;
+  - otherwise → play 5 %, 1 % or 0.2 % faster/slower for exactly as long as the gap needs,
+    back to normal speed, measure again (steering by feedback overshot: a speed change
+    reaches the speakers only after the sound already queued for them);
+  - corrects until within 1 ms, then leaves it until it drifts past 3 ms.
+- **Sound delay per TV:** TVs, soundbars and receivers each take their own time to play
+  sound. Each TV plays early by its own delay: what the TV reports over HDMI
+  (`audio_sync_delay`), or what was set in a sound check. **Sound check** (`POST
+  /api/party/soundcheck`): every TV plays the same click each second, in step; nudge a
+  TV's delay (`/api/party/switch {member, delay}` or `delayAuto`) until the clicks are
+  one. Each TV saves its own (`soundDelay` in its settings). A phone-mic measurement needs
+  the phone page on HTTPS (later, with the homelab address).
+- Measured with two instances: every delay change lands within ~1 ms in 2–4 s, files and
+  live TV.
   If a member buffers or hits an ad, it reports "waiting"; the host pauses everyone and
   resumes together when all are ready (as SyncPlay does).
 - **Host leaves / goes to standby:** the longest-joined same-house TV becomes host; friends
