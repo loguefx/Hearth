@@ -3,8 +3,9 @@
   import { api, ApiError, type AppInfo, type NowPlaying } from '../lib/api';
   import Icon from '../tv/Icon.svelte';
   import PhoneSetup from './PhoneSetup.svelte';
+  import Together from './Together.svelte';
 
-  type Tab = 'remote' | 'cast' | 'apps';
+  type Tab = 'remote' | 'together' | 'cast' | 'apps';
   let tvName = $state('Hearth');
   let phase = $state<'loading' | 'pair-name' | 'pair-code' | 'setup' | 'ready' | 'offline'>('loading');
   // Scanned the TV's setup code: set the TV up from here once paired.
@@ -13,7 +14,8 @@
   let pairId = $state('');
   let code = $state('');
   let error = $state('');
-  let tab = $state<Tab>('remote');
+  // #tab=together opens a tab directly (a link to Watch together).
+  let tab = $state<Tab>((['remote', 'together', 'cast', 'apps'].find((t) => t === new URLSearchParams(location.hash.slice(1)).get('tab')) as Tab) ?? 'remote');
   let text = $state('');
   let link = $state('');
   let apps = $state<AppInfo[]>([]);
@@ -403,6 +405,9 @@
           <button class="btn primary" onclick={() => send('playpause')} aria-label="Play or pause"><Icon name="playpause" size="1.4rem" /></button>
           <button class="btn" onclick={() => send('forward')} aria-label="Fast forward"><Icon name="forward" size="1.4rem" /></button>
         </div>
+        {#if np}
+          <button class="btn" onclick={() => send('replay')}>What did they say? · back 10 s with subtitles</button>
+        {/if}
         <div class="row3">
           <button class="btn" onclick={() => send('voldown')} aria-label="Volume down"><Icon name="voldown" size="1.4rem" /></button>
           <button class="btn" onclick={() => send('mute')} aria-label="Mute"><Icon name="mute" size="1.4rem" /></button>
@@ -413,6 +418,8 @@
           <input bind:value={text} placeholder="Type on TV…" autocomplete="off" enterkeyhint="send" />
           <button class="btn primary" type="submit">Send</button>
         </form>
+      {:else if tab === 'together'}
+        <Together {note} />
       {:else if tab === 'cast'}
         <h2>Send to {tvName}</h2>
         <form class="stack" onsubmit={(e) => { e.preventDefault(); castLink(); }}>
@@ -439,7 +446,7 @@
     </main>
 
     <nav class="tabs">
-      {#each [['remote', 'Remote'], ['cast', 'Cast'], ['apps', 'Apps']] as [id, label]}
+      {#each [['remote', 'Remote'], ['together', 'Together'], ['cast', 'Cast'], ['apps', 'Apps']] as [id, label]}
         <button class:active={tab === id} onclick={() => { tab = id as Tab; if (id === 'apps') loadApps(); }}>{label}</button>
       {/each}
     </nav>
@@ -732,8 +739,8 @@
     position: sticky;
     bottom: 0;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 0.4rem;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.3rem;
     padding: 0.6rem 0 max(0.8rem, env(safe-area-inset-bottom));
     background: var(--bg);
   }

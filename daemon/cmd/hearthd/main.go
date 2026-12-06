@@ -259,6 +259,8 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 			}
 		})
 	}
+	play.Decorate = srv.DecorateExtras // the overlay's Watch together menu
+	play.Messages = srv.OverlayMessage
 	play.OnHang = func() {
 		bus.Publish("notice", map[string]string{"title": "The player stopped responding", "detail": "It was closed. Press Play to try again."})
 	}

@@ -42,6 +42,21 @@ type Member struct {
 	// in ms. The TV plays that much early, so every room sounds at the same moment.
 	Delay     int  `json:"delay"`
 	DelayAuto bool `json:"delayAuto,omitempty"` // Delay is what the TV reported over HDMI
+	// Audio / Sub: this TV's own soundtrack and subtitles (track numbers as the player
+	// counts them; 0 = the usual choice, Sub -1 = off). Each room can have its language.
+	Audio int `json:"audio"`
+	Sub   int `json:"sub"`
+	// CanHost: this TV could carry the party on if the host disappears (it can open the
+	// same video itself: the same Jellyfin server, the same tuner).
+	CanHost bool `json:"canHost,omitempty"`
+}
+
+// Track is one soundtrack or subtitle track of the party's video.
+type Track struct {
+	ID    int    `json:"id"`
+	Type  string `json:"type"` // audio | sub
+	Lang  string `json:"lang,omitempty"`
+	Title string `json:"title,omitempty"`
 }
 
 // Early moves the timeline so a player whose sound comes out d late is heard on time.
@@ -63,6 +78,25 @@ type View struct {
 	Members  []Member `json:"members"`
 	Stream   string   `json:"stream,omitempty"` // path on the host that serves the video (members only)
 	Ended    bool     `json:"ended,omitempty"`
+	Tracks   []Track  `json:"tracks,omitempty"`
+	// Note: what just happened ("Kitchen paused"), shown briefly on every TV.
+	Note   string `json:"note,omitempty"`
+	NoteAt int64  `json:"noteAt,omitempty"`
+	// What another TV needs to carry the party on: the Jellyfin item or channel, and the
+	// Jellyfin server it's on.
+	Source string `json:"source,omitempty"`
+	Server string `json:"server,omitempty"`
+}
+
+// Successor is the TV that carries the party on when the host is gone: the one that joined
+// first among those that can. "" when none can.
+func (v View) Successor(gone string) string {
+	for _, m := range v.Members {
+		if m.ID != gone && m.CanHost {
+			return m.ID
+		}
+	}
+	return ""
 }
 
 // Ad is a party as other TVs in the house see it before joining.

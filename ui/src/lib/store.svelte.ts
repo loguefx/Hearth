@@ -72,6 +72,8 @@ export const ui = $state({
   musicHidden: '',
   /** Bumped when linked TVs change. */
   peersRev: 0,
+  /** Bumped when Watch together changes here or on a linked TV. */
+  partyRev: 0,
   /** The phone setting the TV up (first-boot setup from a phone). */
   setupPhone: '',
   /** Instant-on standby: the screen is off, everything paused. */
@@ -355,6 +357,10 @@ export function connectEvents() {
         break;
       case 'spotify':
         ui.spotify = ev.data;
+        break;
+      case 'party':
+      case 'party-nearby':
+        ui.partyRev++;
         break;
       case 'peers':
         ui.peersRev++;

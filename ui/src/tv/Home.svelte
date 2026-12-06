@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type AppInfo, type Featured, type NewItem, type Tile } from '../lib/api';
+  import { api, type AppInfo, type Featured, type NewItem, type PartyInfo, type Tile } from '../lib/api';
   import NewTile from './NewTile.svelte';
   import { averageColor, blur } from '../lib/blurhash';
   import { focus, focusInitial, intercept } from '../lib/nav';
@@ -33,6 +33,27 @@
     void ui.state?.settings.artTint;
     tintFrom(hero ? hero.color : feat ? averageColor(feat.backdropHash) : null);
   });
+
+  // Watch together: a party on another TV in the house (Join), or ours that this TV
+  // stopped watching while the others carry on (Watch again).
+  let party = $state<PartyInfo | null>(null);
+  let partyHidden = $state<string | null>(null); // "Not now" for this party
+  $effect(() => {
+    void ui.partyRev;
+    api.party().then((p) => (party = p)).catch(() => {});
+  });
+  const partyCard = $derived.by(() => {
+    if (!party) return null;
+    const p = party.party;
+    if (p && p.hostId === party.me && !p.members.some((m) => m.id === party!.me))
+      return { id: p.id, host: party.me, line: 'You\'re hosting', title: p.title, art: p.artwork, count: p.members.length, again: true };
+    if (p) return null; // watching it already
+    const ad = party.nearby.find((a) => a.id !== partyHidden);
+    return ad ? { id: ad.id, host: ad.hostId, line: `${ad.hostName} is hosting`, title: ad.title, art: ad.artwork, count: ad.count, again: false } : null;
+  });
+  async function joinParty(host: string) {
+    await attempt(api.partyJoin(host), "Couldn't join");
+  }
 
   // New for you: new episodes and seasons of shows you watch in streaming apps.
   let fresh = $state<NewItem[]>([]);
@@ -196,6 +217,25 @@
     {/if}
     <span class="clock">{clock}</span>
   </header>
+
+  {#if partyCard}
+    <section class="party" data-nav-row aria-live="polite">
+      {#if partyCard.art}<img src={partyCard.art} alt="" />{/if}
+      <div class="party-text">
+        <p class="reason"><Icon name="cast" size="1.1rem" /> {partyCard.line}</p>
+        <p class="party-title">{partyCard.title}</p>
+        <p class="meta"><span>{partyCard.count} {partyCard.count === 1 ? 'TV' : 'TVs'} watching</span></p>
+      </div>
+      <button class="pill primary focusable" data-nav data-nav-entry data-nav-id="party-join" onclick={() => joinParty(partyCard!.host)}>
+        <Icon name="play" size="1.25rem" /> {partyCard.again ? 'Watch again' : 'Join'}
+      </button>
+      {#if partyCard.again}
+        <button class="pill focusable" data-nav data-nav-id="party-end" onclick={() => attempt(api.partyEnd(), "Couldn't end it")}>End for everyone</button>
+      {:else}
+        <button class="pill focusable" data-nav data-nav-id="party-later" onclick={() => (partyHidden = partyCard!.id)}>Not now</button>
+      {/if}
+    </section>
+  {/if}
 
   <section class="hero" class:banner={!hero && feat} aria-live="polite">
     {#if !hero && feat}
@@ -413,6 +453,50 @@
     color: var(--text-dim);
     margin-left: 1rem;
     font-variant-numeric: tabular-nums;
+  }
+  .party {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    margin: 1rem var(--safe-x) 0;
+    max-width: 70rem;
+    padding: 1rem 1.25rem;
+    border-radius: 1.25rem;
+    background: color-mix(in srgb, var(--surface) 82%, transparent);
+    backdrop-filter: blur(24px);
+    box-shadow: 0 0.75rem 2.5rem rgb(0 0 0 / 0.35);
+  }
+  .party img {
+    width: 9rem;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 0.75rem;
+  }
+  .party-text {
+    flex: 1;
+    min-width: 0;
+  }
+  .party .reason {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--accent);
+    font-weight: 600;
+    margin: 0;
+  }
+  .party-title {
+    font-size: 1.6rem;
+    font-weight: 700;
+    margin: 0.2rem 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .party .meta {
+    margin: 0;
+    opacity: 0.75;
   }
   .hero {
     position: relative;

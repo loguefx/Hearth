@@ -239,6 +239,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/party/add", s.partyAdd)
 	api.HandleFunc("POST /api/party/join", s.partyJoin)
 	api.HandleFunc("POST /api/party/leave", s.partyLeave)
+	api.HandleFunc("POST /api/party/end", s.partyEnd)
+	api.HandleFunc("GET /api/party/now", s.partyNow)       // phones listening: the party's clock
+	api.HandleFunc("GET /api/party/listen", s.partyListen) // phones listening: the sound
 	api.HandleFunc("POST /api/party/control", s.partyControlAPI)
 	api.HandleFunc("POST /api/party/switch", s.partySwitch)
 	api.HandleFunc("POST /api/party/invite", s.partyInvite)     // from the hosting TV

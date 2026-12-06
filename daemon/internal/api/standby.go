@@ -57,6 +57,9 @@ func (s *Server) EnterStandby(reason string) {
 	s.sb.on, s.sb.since = true, time.Now()
 	s.sb.mu.Unlock()
 	s.Log.Info("standby", "reason", reason)
+	if s.inParty() { // this TV stops watching; the others carry on (a host keeps serving them)
+		s.leaveParty()
+	}
 	_ = s.Player.Pause()
 	if s.Keyboard != nil {
 		_ = s.Keyboard.Tap(input.KEY_PAUSE) // web apps, through Media Session

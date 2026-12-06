@@ -1062,6 +1062,11 @@ func (s *Server) Action(a string) {
 		_ = s.Launcher.Home()
 		s.Bus.Publish("quickpanel", nil)
 		return
+	case "replay": // "What did they say?": back 10 s with subtitles on
+		if s.Player != nil && s.Player.Playing() {
+			_ = s.Player.Command("script-message", "hearth", "replay")
+		}
+		return
 	case "volup", "voldown", "mute":
 		if st.CEC.Enabled && st.CEC.VolumeViaTV && s.CEC.Status().Available {
 			if err := s.CEC.Volume(a); err == nil {
@@ -1085,7 +1090,7 @@ func (s *Server) inputKey(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	if _, known := input.Injected[req.Key]; !known && !slices.Contains([]string{"home", "menu", "power", "search"}, req.Key) {
+	if _, known := input.Injected[req.Key]; !known && !slices.Contains([]string{"home", "menu", "power", "search", "replay"}, req.Key) {
 		jsonErr(w, http.StatusBadRequest, "unknown key")
 		return
 	}

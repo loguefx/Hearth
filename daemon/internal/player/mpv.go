@@ -55,6 +55,16 @@ type Extras struct {
 	Move    bool    `json:"move"`           // "Move to another TV" in the menu
 	// Together: watching with others (Jellyfin SyncPlay); pause/seek go to the group.
 	Together bool `json:"together"`
+	// Peers: the other Hearth TVs in the house, for the overlay's Watch together menu;
+	// PartyOK: what's playing can be watched together (Hearth plays it itself).
+	Peers   []Peer `json:"peers,omitempty"`
+	PartyOK bool   `json:"partyOk,omitempty"`
+}
+
+// Peer is a linked TV, as the overlay lists it.
+type Peer struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // Info is what the pause screen shows about the film or episode.
@@ -111,6 +121,10 @@ type Player struct {
 	Allow func() error
 	// Args adds options for this video (e.g. surround passthrough).
 	Args func() []string
+	// Decorate adds to every video's overlay information (the linked TVs); Messages gets
+	// the overlay's requests when the video has no handler of its own.
+	Decorate func(title string, e *Extras)
+	Messages func(args []string)
 
 	mu   sync.Mutex
 	cmd  *exec.Cmd
@@ -190,6 +204,15 @@ func (p *Player) Play(req Request) error {
 	}
 	args = append(args, req.Options...)
 	info := filepath.Join(p.runDir, "extras-"+strconv.Itoa(gen)+".json")
+	if p.Decorate != nil {
+		if req.Extras == nil {
+			req.Extras = &Extras{}
+		}
+		p.Decorate(req.Title, req.Extras)
+	}
+	if req.OnMessage == nil {
+		req.OnMessage = p.Messages
+	}
 	if req.Extras != nil {
 		if b, err := json.Marshal(req.Extras); err == nil && os.WriteFile(info, b, 0o600) == nil {
 			args = append(args, "--script-opts-append=hearth-extras="+info)
@@ -473,7 +496,8 @@ FORWARD    repeatable script-message hearth forward
 MENU       script-message hearth menu
 m          script-message hearth menu
 NEXT       playlist-next
-PREV       playlist-prev
+PREV       script-message hearth replay
+r          script-message hearth replay
 `
 	conf := fmt.Sprintf(`input-conf=%s
 input-default-bindings=no

@@ -357,7 +357,30 @@ TV goes back to its own profile when it leaves.
 
 ## Build order
 
-Status 2026-12-06: **step 1 done** (`internal/party`, `internal/api/party.go`), tested with
+Status 2026-12-06 (later): **step 3 (screens) done for what Hearth plays itself**, plus:
+- **Host hand-over:** the host TV stopping (Back, standby) keeps serving the others; the
+  party ends when nobody is left ("Watch again" / "End for everyone" on its Home). If the
+  host *box* disappears, the TV that joined first among those that can open the video
+  themselves (same Jellyfin server, same tuner; not a file on the host) hosts from where
+  everyone was, and the others join it (linked TVs only).
+- **A language per TV:** each TV's soundtrack and subtitles (`audio`, `sub` on a member).
+- **Phones as headphones:** `/api/party/now` (the party's clock) + `/api/party/listen?from=
+  &track=` (8-byte first-sample moment, then 48 kHz stereo from ffmpeg, real time after a
+  3 s head start). The phone schedules every 40 ms piece at the party's moment
+  (getOutputTimestamp), early by its own headphone delay; its own language. ffmpeg added
+  to the image.
+- **"What did they say?":** back 10 s with subtitles on that TV until past the press (the
+  remote's Previous key, `r`, the player menu, the phone). In a party everyone goes back.
+- **Screens:** the player overlay's menu (Watch together: each TV's picture, sound, volume,
+  language, subtitles, sound delay; add a TV; leave; end), the corner badge ("Kitchen
+  paused"), the joining card; Home's "X is hosting · Join" card; Settings → Watch
+  together (this TV's sound delay, sound check); the phone's Together tab
+  (`/remote#tab=together`).
+- Checked with two instances: start from the overlay, per-TV language, replay, host
+  stop/rejoin, hand-over, phone listening (headless browser). Not yet on real TVs, and
+  the phone's timing hasn't been measured against real speakers.
+
+Status earlier 2026-12-06: **step 1 done** (`internal/party`, `internal/api/party.go`), tested with
 two Hearth instances and real mpv players: TVs stay within ~1 ms (sound position, sampled
 together) for files and a live channel; pause/seek/play from any TV; Video/Sound/volume
 switches; buffering pauses everyone and resumes together; joining from Home; leaving; host

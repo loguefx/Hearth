@@ -44,6 +44,12 @@ local pause_info = false       -- the pause screen (details and cast) is up
 local pause_timer = nil
 local faces_up = {}            -- overlay ids showing cast photos
 local together_n = 0           -- how many are watching together (from hearthd)
+local party = nil              -- Watch together between Hearth TVs (from hearthd), when in one
+local note_until = 0           -- the corner badge ("Kitchen paused") shows until then
+local seen_note = 0
+local replay_until, replay_sid = nil, nil -- "What did they say?": subtitles on until here
+local replay_armed = false     -- the jump back has happened (only then can it end)
+local toast = nil              -- { text, till }: a short message at the top
 
 -- ---------- helpers ----------
 
@@ -334,11 +340,32 @@ local function render()
 
   if pause_info and not menu and not pending and not upnext then draw_pause_info(out) end
 
-  if extras.together and (visible or paused()) then
-    local label = together_n > 1 and ('Watching together · ' .. together_n) or 'Watching together'
+  local now = mp.get_time()
+  local n = party and #(party.members or {}) or together_n
+  local noting = party and party.note and now < note_until
+  if extras.together and (visible or paused() or noting) then
+    local label = n > 1 and ('Watching together · ' .. n .. ' TVs') or 'Watching together'
+    if noting then label = n .. ' TVs · ' .. party.note end
     local bw = 60 + #label * 15
     shape(out, '000000', '60', '', function(a) rrect(a, X2 - bw, 60, X2, 116, 28) end)
-    text(out, 5, X2 - bw / 2, 88, 26, TEXT, label, '\\b1')
+    text(out, 5, X2 - bw / 2, 88, 26, TEXT, esc(label), '\\b1')
+  end
+
+  -- Joining another TV's party: a card until this TV is in step.
+  if party and party.joining and party.hostId ~= party.me and not menu then
+    local cw, ch = 760, 230
+    local x1, y1 = (W - cw) / 2, (H - ch) / 2
+    shape(out, '000000', '40', '\\blur40', function(a) rrect(a, x1 - 20, y1 - 20, x1 + cw + 20, y1 + ch + 20, 40) end)
+    shape(out, '1E1A17', '08', '', function(a) rrect(a, x1, y1, x1 + cw, y1 + ch, 26) end)
+    text(out, 8, W / 2, y1 + 34, 38, TEXT, esc('Joining ' .. (party.hostName or '')), '\\b1')
+    text(out, 8, W / 2, y1 + 92, 28, DIM, esc(party.title or ''))
+    text(out, 8, W / 2, y1 + 150, 26, ACCENT, 'getting in step…', '\\b1')
+  end
+
+  if toast and now < toast.till then
+    local bw = 80 + #toast.text * 15
+    shape(out, '000000', '50', '', function(a) rrect(a, (W - bw) / 2, 60, (W + bw) / 2, 120, 30) end)
+    text(out, 5, W / 2, 90, 28, TEXT, esc(toast.text), '\\b1')
   end
 
   if menu then draw_menu(out) end
@@ -375,6 +402,25 @@ local function render()
   ov:update()
 end
 
+local function say(t)
+  toast = { text = t, till = mp.get_time() + 4 }
+  render()
+  mp.add_timeout(4.1, render)
+end
+
+-- hearthd sends the party (Watch together between Hearth TVs) whenever it changes.
+mp.register_script_message('hearth-party', function(json)
+  party = utils.parse_json(json)
+  if party and party.noteAt and party.noteAt ~= seen_note then
+    if seen_note ~= 0 then -- (not the first: that's just "you joined")
+      note_until = mp.get_time() + 4
+      mp.add_timeout(4.1, render)
+    end
+    seen_note = party.noteAt
+  end
+  render()
+end)
+
 -- ---------- showing and hiding ----------
 
 local function schedule_hide()
@@ -398,6 +444,7 @@ end
 -- Watching together (Jellyfin SyncPlay): the viewer's pause, play and seek go to the group
 -- through hearthd, which applies them here and everywhere at the same moment.
 local function together(...) mp.commandv('script-message', 'hearth-sync', ...) end
+local msg = together -- (the same channel carries the Watch together menu's requests)
 
 local function set_pause(p)
   if extras.together then return together(p and 'pause' or 'unpause') end
@@ -467,7 +514,10 @@ local function track_items(kind)
   local tracks = mp.get_property_native('track-list') or {}
   local cur = mp.get_property(kind == 'sub' and 'sid' or 'aid')
   if kind == 'sub' then
-    items[#items + 1] = { label = 'Off', on = cur == 'no', run = function() mp.set_property('sid', 'no') end }
+    items[#items + 1] = { label = 'Off', on = cur == 'no', run = function()
+      mp.set_property('sid', 'no')
+      if party then msg('party-track', 'sub', '-1') end
+    end }
   end
   for _, t in ipairs(tracks) do
     if t.type == kind then
@@ -476,7 +526,10 @@ local function track_items(kind)
       items[#items + 1] = {
         label = name,
         on = t.selected,
-        run = function() mp.set_property_number(kind == 'sub' and 'sid' or 'aid', id) end,
+        run = function()
+          mp.set_property_number(kind == 'sub' and 'sid' or 'aid', id)
+          if party then msg('party-track', kind, tostring(id)) end -- this TV's own language
+        end,
       }
     end
   end
@@ -492,12 +545,197 @@ end
 
 local open_main
 
-local function open_list(title, items)
-  local sel = 1
-  for i, it in ipairs(items) do if it.on then sel = i end end
-  menu = { title = title, items = items, sel = sel }
+local function open_list(title, items, back, sel)
+  if not sel then
+    sel = 1
+    for i, it in ipairs(items) do if it.on then sel = i end end
+  end
+  menu = { title = title, items = items, sel = math.min(sel, #items), back = back }
   render()
 end
+
+-- ---------- Watch together (between Hearth TVs) ----------
+
+local open_party, open_member
+
+local function member(id)
+  for _, m in ipairs(party and party.members or {}) do
+    if m.id == id then return m end
+  end
+end
+
+local function summary(m)
+  if m.video and m.sound then return 'Picture & sound' end
+  if m.sound then return 'Sound only' end
+  if m.video then return 'Picture only' end
+  return 'Off'
+end
+
+local function party_tracks(kind)
+  local out = {}
+  for _, t in ipairs(party and party.tracks or {}) do
+    if t.type == kind then out[#out + 1] = t end
+  end
+  return out
+end
+
+local function track_label(kind, id)
+  if kind == 'sub' and id == -1 then return 'Off' end
+  if not id or id == 0 then return 'Usual' end
+  for _, t in ipairs(party_tracks(kind)) do
+    if t.id == id then return track_name(t) end
+  end
+  return 'Track ' .. id
+end
+
+-- One TV's settings: picture, sound, volume, language, subtitles, sound delay.
+open_member = function(id, sel)
+  local m = member(id)
+  if not m then return open_party() end
+  local function set(field, value, keep)
+    msg('party-switch', id, field, tostring(value))
+    open_member(id, keep)
+    return true
+  end
+  local items = {
+    { label = 'Picture', value = m.video and 'On' or 'Off', run = function() m.video = not m.video return set('video', m.video and 'on' or 'off', 1) end },
+    { label = 'Sound', value = m.sound and 'On' or 'Off', run = function() m.sound = not m.sound return set('sound', m.sound and 'on' or 'off', 2) end },
+    { label = 'Volume', value = (m.volume or 100) .. '%', run = function()
+        local list = {}
+        for _, v in ipairs({ 100, 80, 60, 40, 20 }) do
+          list[#list + 1] = { label = v .. '%', on = m.volume == v, run = function() m.volume = v return set('volume', v, 3) end }
+        end
+        open_list('Volume · ' .. m.name, list, function() open_member(id, 3) end)
+        return true
+      end },
+  }
+  local audio = party_tracks('audio')
+  if #audio > 1 then
+    items[#items + 1] = { label = 'Language', value = track_label('audio', m.audio), run = function()
+      local list = { { label = 'Usual', on = (m.audio or 0) == 0, run = function() m.audio = 0 return set('audio', 0, 4) end } }
+      for _, t in ipairs(audio) do
+        list[#list + 1] = { label = track_name(t), on = m.audio == t.id, run = function() m.audio = t.id return set('audio', t.id, 4) end }
+      end
+      open_list('Language · ' .. m.name, list, function() open_member(id, 4) end)
+      return true
+    end }
+  end
+  local subs = party_tracks('sub')
+  if #subs > 0 then
+    local at = #items + 1
+    items[#items + 1] = { label = 'Subtitles', value = track_label('sub', m.sub), run = function()
+      local list = {
+        { label = 'Off', on = m.sub == -1, run = function() m.sub = -1 return set('sub', -1, at) end },
+        { label = 'Usual', on = (m.sub or 0) == 0, run = function() m.sub = 0 return set('sub', 0, at) end },
+      }
+      for _, t in ipairs(subs) do
+        list[#list + 1] = { label = track_name(t), on = m.sub == t.id, run = function() m.sub = t.id return set('sub', t.id, at) end }
+      end
+      open_list('Subtitles · ' .. m.name, list, function() open_member(id, at) end)
+      return true
+    end }
+  end
+  local dat = #items + 1
+  local function delay_menu(sel)
+    local d = m.delay or 0
+    local function nudge(by, i)
+      return function()
+        m.delay, m.delayAuto = math.max(0, math.min(500, (m.delay or 0) + by)), false
+        msg('party-switch', id, 'delay', tostring(m.delay))
+        delay_menu(i)
+        return true
+      end
+    end
+    open_list('Sound delay · ' .. m.name .. ' · ' .. d .. ' ms', {
+      { label = 'Plays later by 10 ms', run = nudge(10, 1) },
+      { label = 'Plays later by 1 ms', run = nudge(1, 2) },
+      { label = 'Plays sooner by 1 ms', run = nudge(-1, 3) },
+      { label = 'Plays sooner by 10 ms', run = nudge(-10, 4) },
+      { label = 'Automatic (what the TV says)', on = m.delayAuto, run = function()
+          m.delayAuto = true
+          msg('party-switch', id, 'delayAuto', '1')
+          open_member(id, dat)
+          return true
+        end },
+    }, function() open_member(id, dat) end, sel or 1)
+  end
+  items[#items + 1] = { label = 'Sound delay', value = (m.delay or 0) .. ' ms' .. (m.delayAuto and ' · auto' or ''),
+    run = function() delay_menu() return true end }
+  open_list(m.name .. (id == party.me and ' · this TV' or ''), items, function() open_party() end, sel or 1)
+end
+
+open_party = function()
+  local items = {}
+  if not party then
+    for _, p in ipairs(extras.peers or {}) do
+      items[#items + 1] = { label = 'Also play on ' .. p.name, run = function()
+        msg('party-add', p.id)
+        say('Asking ' .. p.name .. '…')
+      end }
+    end
+  else
+    for _, m in ipairs(party.members or {}) do
+      local tags = (m.id == party.me and ' · this TV' or '') .. (m.host and ' · host' or '')
+      local id = m.id
+      items[#items + 1] = { label = m.name .. tags, value = summary(m), run = function() open_member(id) return true end }
+    end
+    for _, tv in ipairs(party.tvs or {}) do
+      items[#items + 1] = { label = 'Add ' .. tv.name, run = function()
+        msg('party-add', tv.id)
+        say('Asking ' .. tv.name .. '…')
+      end }
+    end
+    items[#items + 1] = { label = 'Leave Watch together', run = function() msg('party-leave') end }
+    if party.hostId == party.me then
+      items[#items + 1] = { label = 'End for everyone', run = function() msg('party-end') end }
+    end
+  end
+  open_list('Watch together', items, function() open_main() end)
+end
+
+-- ---------- "What did they say?" ----------
+
+-- Back 10 seconds with subtitles on, and off again once past where you pressed it.
+local function replay()
+  local p = mp.get_property_number('time-pos')
+  mp.msg.verbose('what did they say?', p, replay_until)
+  if not p then return end
+  if not replay_until then
+    replay_sid = nil
+    local sid = mp.get_property('sid')
+    if sid == 'no' or not sid then
+      local best
+      for _, t in ipairs(mp.get_property_native('track-list') or {}) do
+        if t.type == 'sub' and (not best or (t.default and not best.default)) then best = t end
+      end
+      if best then
+        mp.set_property_number('sid', best.id)
+        replay_sid = 'no'
+      end
+    end
+  end
+  replay_until, replay_armed = math.max(replay_until or 0, p), false
+  local target = math.max(0, p - 10)
+  if extras.together then
+    together('seek', tostring(target))
+  else
+    mp.commandv('seek', tostring(target), 'absolute+exact')
+  end
+  local has_subs = replay_sid or mp.get_property('sid') ~= 'no'
+  say(has_subs and 'Back 10 s · subtitles on' or 'Back 10 s')
+end
+
+mp.observe_property('time-pos', 'number', function(_, pos)
+  if not replay_until or not pos then return end
+  if not replay_armed then
+    replay_armed = pos < replay_until - 2 -- (until the jump back lands, we're still past it)
+    return
+  end
+  if pos >= replay_until then
+    if replay_sid then mp.set_property('sid', replay_sid) end
+    replay_until, replay_sid = nil, nil
+  end
+end)
 
 open_main = function()
   hide_pause_info()
@@ -506,6 +744,7 @@ open_main = function()
     title = 'Playback',
     sel = 1,
     items = {
+      { label = 'What did they say?', value = 'Back 10 s', run = function() replay() end },
       { label = 'Subtitles', value = current_track('sub'), run = function() open_list('Subtitles', track_items('sub')) return true end },
       { label = 'Audio', value = current_track('audio'), run = function() open_list('Audio', track_items('audio')) return true end },
       { label = 'Speed', value = (speed == 1 and 'Normal' or (speed .. '×')), run = function()
@@ -519,7 +758,11 @@ open_main = function()
         end },
     },
   }
-  if extras.move then -- other Hearth TVs are linked
+  if party or (extras.partyOk and extras.peers and #extras.peers > 0) then
+    table.insert(menu.items, 2, { label = 'Watch together', value = party and (#(party.members or {}) .. ' TVs') or '',
+      run = function() open_party() return true end })
+  end
+  if extras.move and not party then -- other Hearth TVs are linked
     table.insert(menu.items, { label = 'Move to another TV', run = function()
       -- hearthd asks which TV, and it carries on there from this exact second.
       local f = io.open(opts.extras .. '.move', 'w')
@@ -547,6 +790,7 @@ local function menu_key(k)
     if it and it.run and not it.run() then return open_main() end
     return
   elseif k == 'back' or k == 'left' then
+    if menu.back then return menu.back() end
     if menu.title ~= 'Playback' then open_main() else close_menu() end
     return
   end
@@ -576,6 +820,7 @@ bind('down', function()
   else show() end
 end)
 bind('menu', function() if menu then close_menu() else open_main() end end)
+bind('replay', function() replay() end)
 local function play_next()
   mp.commandv('quit', '42') -- hearthd starts the next episode
 end

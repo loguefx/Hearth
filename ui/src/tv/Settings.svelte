@@ -28,6 +28,7 @@
     { id: 'network', label: 'Network' },
     { id: 'casting', label: 'Casting' },
     { id: 'tvs', label: 'Other TVs' },
+    { id: 'together', label: 'Watch together' },
     { id: 'cec', label: 'HDMI-CEC' },
     { id: 'remotes', label: 'Remotes' },
     { id: 'media', label: 'Media' },
@@ -82,6 +83,35 @@
       if (r) toast(`Linked with ${r.name}`, 'Profiles and Continue watching are shared now.', '✓');
     }, false, 'Four digits, at the bottom of that TV.');
   }
+  // Watch together: this TV's sound delay, and the sound check that lines up every room.
+  let partyInfo = $state<Awaited<ReturnType<typeof api.party>> | null>(null);
+  $effect(() => {
+    void ui.partyRev;
+    if (current === 'together') api.party().then((p) => (partyInfo = p)).catch(() => {});
+  });
+  function delayMenu() {
+    const d = partyInfo?.soundDelay ?? 0;
+    const set = async (v: number | null) => {
+      if (await attempt(api.partyMyDelay(v), "Couldn't change it")) partyInfo = await api.party();
+      if (v !== null) setTimeout(delayMenu, 50);
+    };
+    ui.menu = {
+      title: `Sound delay · ${d} ms`,
+      items: [
+        { label: 'Plays later by 10 ms', run: () => set(Math.min(500, d + 10)) },
+        { label: 'Plays later by 1 ms', run: () => set(Math.min(500, d + 1)) },
+        { label: 'Plays sooner by 1 ms', run: () => set(Math.max(0, d - 1)) },
+        { label: 'Plays sooner by 10 ms', run: () => set(Math.max(0, d - 10)) },
+        { label: 'Automatic (what the TV says)', run: () => set(null) },
+        { label: 'Done', run: () => {} },
+      ],
+    };
+  }
+  async function soundCheck() {
+    const r = await attempt(api.partySoundCheck(), "Couldn't start the sound check");
+    if (r) toast('Sound check', r.notReached.length ? `Couldn't reach ${r.notReached.join(', ')}` : 'Every TV is clicking. Line them up from each TV\'s menu or the phone.');
+  }
+
   function tvMenu(t: { id: string; name: string }) {
     ui.menu = {
       title: t.name,
@@ -546,6 +576,24 @@
           <SettingRow navId="first-tvs" label={looking ? 'Looking…' : 'No other Hearth TVs found'} detail="Other Hearth TVs on the same network show up here. Linked TVs share profiles and Continue watching, and you can move what's playing between them (the player's menu, or the Menu button)." />
         {/if}
         <p class="note dim">Linking needs both TVs on the same network. Jellyfin sign-ins aren't shared: sign in on each TV.</p>
+
+      {:else if current === 'together'}
+        <SettingRow
+          navId="first-together"
+          label="This TV's sound delay"
+          value={partyInfo ? `${partyInfo.soundDelay} ms${partyInfo.soundDelayAuto ? ' · from the TV' : ''}` : ''}
+          detail="How late this TV (or its soundbar or receiver) plays sound. Hearth plays that much early, so every room is heard at the same moment."
+          onclick={delayMenu}
+        />
+        <SettingRow
+          label="Line up the sound"
+          detail="Every linked TV plays the same click each second. Change a TV's sound delay (in its menu, or on the phone) until the clicks sound like one."
+          onclick={soundCheck}
+        />
+        <p class="note dim">
+          To watch together, press Down or Menu while something plays and choose Watch together. Each TV can have its own picture, sound,
+          volume and language — change them from any TV's menu or the phone remote's Watch together tab. Works with Jellyfin, your own files and Live TV.
+        </p>
 
       {:else if current === 'cec'}
         <div class="rtest">

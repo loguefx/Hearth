@@ -186,3 +186,13 @@ func TestSmoother(t *testing.T) {
 		t.Fatal("kept old readings")
 	}
 }
+
+func TestSuccessor(t *testing.T) {
+	v := View{Members: []Member{{ID: "host", Host: true, CanHost: true}, {ID: "kitchen"}, {ID: "bedroom", CanHost: true}, {ID: "den", CanHost: true}}}
+	if got := v.Successor("host"); got != "bedroom" {
+		t.Fatal(got)
+	}
+	if got := (View{Members: []Member{{ID: "host"}, {ID: "kitchen"}}}).Successor("host"); got != "" {
+		t.Fatal(got)
+	}
+}

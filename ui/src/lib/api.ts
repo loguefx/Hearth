@@ -11,6 +11,69 @@ export interface CECStatus {
   message: string;
 }
 
+// Watch together between Hearth TVs (docs/ui/08-watch-together.md).
+export interface PartyMember {
+  id: string;
+  name: string;
+  host?: boolean;
+  video: boolean;
+  sound: boolean;
+  volume: number;
+  waiting?: boolean;
+  delay: number;
+  delayAuto?: boolean;
+  audio: number;
+  sub: number;
+  canHost?: boolean;
+}
+export interface PartyTrack {
+  id: number;
+  type: 'audio' | 'sub';
+  lang?: string;
+  title?: string;
+}
+export interface PartyView {
+  id: string;
+  hostId: string;
+  hostName: string;
+  kind: 'jellyfin' | 'local' | 'live' | 'check';
+  title: string;
+  artwork?: string;
+  live?: boolean;
+  state: { playing: boolean; pos: number; at: number };
+  members: PartyMember[];
+  tracks?: PartyTrack[];
+  note?: string;
+  noteAt?: number;
+  ended?: boolean;
+}
+export interface PartyAd {
+  id: string;
+  hostId: string;
+  hostName: string;
+  title: string;
+  artwork?: string;
+  count: number;
+}
+export interface PartyInfo {
+  party?: PartyView;
+  nearby: PartyAd[];
+  tvs: { id: string; name: string }[];
+  canHost: boolean;
+  me: string;
+  soundDelay: number;
+  soundDelayAuto: boolean;
+}
+export interface PartySwitch {
+  video?: boolean;
+  sound?: boolean;
+  volume?: number;
+  audio?: number;
+  sub?: number;
+  delay?: number;
+  delayAuto?: boolean;
+}
+
 export interface Settings {
   setupDone: boolean;
   language: string;
@@ -489,4 +552,16 @@ export const api = {
   jfPlayFrom: (id: string, restart: boolean) => post('/api/jellyfin/play', { id, restart }),
   timezone: () => get<{ zone: string; zones: string[]; canChange: boolean }>('/api/timezone'),
   setTimezone: (zone: string) => post('/api/timezone', { zone }),
+  // Watch together between Hearth TVs
+  party: () => get<PartyInfo>('/api/party'),
+  partyStart: () => post('/api/party/start'),
+  partyAdd: (id: string) => post('/api/party/add', { id }),
+  partyJoin: (host: string) => post('/api/party/join', { host }),
+  partyLeave: () => post('/api/party/leave'),
+  partyEnd: () => post('/api/party/end'),
+  partyControl: (action: 'pause' | 'play' | 'toggle' | 'seek', pos = 0) => post('/api/party/control', { action, pos }),
+  partySwitch: (member: string, patch: PartySwitch) => post('/api/party/switch', { member, ...patch }),
+  partySoundCheck: (tvs: string[] = []) => post<{ party: string; notReached: string[] }>('/api/party/soundcheck', { tvs }),
+  partyNow: () => get<{ t: number; party: PartyView }>('/api/party/now'),
+  partyMyDelay: (delay: number | null) => post('/api/party/mydelay', delay === null ? { auto: true } : { delay }),
 };

@@ -20,7 +20,7 @@ COMMON=(
   login passwd procps iproute2 ca-certificates curl tzdata
   network-manager wpasupplicant iw wireless-regdb avahi-daemon libnss-mdns
   sway swaybg polkitd plymouth xwayland flatpak
-  chromium mpv v4l-utils inputattach
+  chromium mpv ffmpeg v4l-utils inputattach
   pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth bluez shairport-sync libpulse0 pulseaudio-utils
   fonts-noto-core fonts-noto-color-emoji fonts-inter
   libgl1-mesa-dri mesa-va-drivers
