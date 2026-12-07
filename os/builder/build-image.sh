@@ -21,6 +21,7 @@ COMMON=(
   network-manager wpasupplicant iw wireless-regdb avahi-daemon libnss-mdns
   sway swaybg polkitd plymouth xwayland flatpak
   chromium mpv ffmpeg v4l-utils inputattach
+  uxplay gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-pulseaudio
   pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth bluez shairport-sync libpulse0 pulseaudio-utils
   fonts-noto-core fonts-noto-color-emoji fonts-inter
   libgl1-mesa-dri mesa-va-drivers

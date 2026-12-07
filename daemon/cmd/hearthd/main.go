@@ -381,7 +381,26 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 				}
 			},
 		}
-		go ap.Run(ctx)
+		if cast.MirrorAvailable() {
+			// AirPlay video and screen mirroring (UxPlay, on the device image): the TV's AirPlay
+			// receiver for everything, music too, so iPhones see it once.
+			mirror := &cast.Mirror{
+				Log:     log.With("component", "airplay-video"),
+				Name:    func() string { return settings.Get().TVName },
+				Enabled: func() bool { return settings.Get().Casting.AirPlay },
+				OnStart: func() {
+					if srv.Standby() {
+						srv.Wake("airplay", false)
+					}
+					_ = play.Pause() // the TV's own video makes way
+					bus.Publish("cast", map[string]string{"from": "An Apple device", "title": "Screen", "via": "AirPlay"})
+				},
+				OnStop: func() { bus.Publish("home", nil) },
+			}
+			go mirror.Run(ctx)
+		} else {
+			go ap.Run(ctx) // music only
+		}
 
 		self, _ := os.Executable()
 		sp := &cast.Spotify{
