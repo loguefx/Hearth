@@ -18,6 +18,8 @@ type Manager struct {
 	Jellyfin *jellyfin.Client
 	Tuners   func() []string // addresses added in Settings
 	Rec      *Recorder
+	// Hearth: Hearth Channels (the Jellyfin library as channels); nil = none.
+	Hearth *HearthChannels
 
 	mu         sync.Mutex
 	hd         map[string]*HDHomeRun
@@ -85,6 +87,9 @@ func (m *Manager) Sources(ctx context.Context) []Source {
 	}
 	if m.Jellyfin != nil && m.Jellyfin.Connected() {
 		out = append(out, Jellyfin{m.Jellyfin})
+		if m.Hearth != nil && len(m.Hearth.Defs()) > 0 {
+			out = append(out, m.Hearth)
+		}
 	}
 	return out
 }
@@ -130,6 +135,12 @@ func (m *Manager) Guide(ctx context.Context, from, to time.Time) ([]Channel, []P
 
 func (m *Manager) source(ctx context.Context, id string) (Source, error) {
 	for _, s := range m.Sources(ctx) {
+		if strings.HasPrefix(id, hcPrefix) != (s.Name() == "Hearth Channels") {
+			continue
+		}
+		if strings.HasPrefix(id, hcPrefix) {
+			return s, nil
+		}
 		if strings.HasPrefix(id, "jf:") == (s.Name() == "Jellyfin") {
 			if h, ok := s.(*HDHomeRun); ok {
 				d, _ := h.Device(ctx)

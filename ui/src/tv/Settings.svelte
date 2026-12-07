@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import qrcode from 'qrcode-generator';
-  import { api, type Profile, type BtDevice, type BtStatus, type DisplayStatus, type SoundOutput, type SoundStatus, type SystemInfo, type ProfileRules } from '../lib/api';
+  import { api, type ChannelDef, type Profile, type BtDevice, type BtStatus, type DisplayStatus, type SoundOutput, type SoundStatus, type SystemInfo, type ProfileRules } from '../lib/api';
   import { focusInitial } from '../lib/nav';
   import { connectJellyfin } from '../lib/jellyfin';
   import { pickZone, tzName, type TZInfo } from '../lib/timezone';
@@ -29,6 +29,7 @@
     { id: 'casting', label: 'Casting' },
     { id: 'tvs', label: 'Other TVs' },
     { id: 'together', label: 'Watch together' },
+    { id: 'channels', label: 'Hearth Channels' },
     { id: 'cec', label: 'HDMI-CEC' },
     { id: 'remotes', label: 'Remotes' },
     { id: 'media', label: 'Media' },
@@ -83,6 +84,59 @@
       if (r) toast(`Linked with ${r.name}`, 'Profiles and Continue watching are shared now.', '✓');
     }, false, 'Four digits, at the bottom of that TV.');
   }
+  // Hearth Channels.
+  let chans = $state<Awaited<ReturnType<typeof api.channels>> | null>(null);
+  $effect(() => {
+    if (current === 'channels') api.channels().then((c) => (chans = c)).catch(() => {});
+  });
+  function ruleText(c: ChannelDef) {
+    const what =
+      c.kind === 'genre' ? (c.values ?? []).join(', ') : c.kind === 'series' ? `${(c.values ?? []).length} series` : c.kind === 'movies' ? 'All films' : 'Everything';
+    return what + (c.shuffle ? ' · shuffled' : ' · in order');
+  }
+  async function saveChans(list: ChannelDef[]) {
+    const r = await attempt(api.saveChannels(list), "Couldn't save the channels");
+    if (r) chans = { ...chans!, channels: r };
+  }
+  function addChannel() {
+    const list = chans?.channels ?? [];
+    const add = (c: ChannelDef) => saveChans([...list, c]);
+    ui.menu = {
+      title: 'A new channel plays…',
+      items: [
+        { label: 'A genre…', run: () => void setTimeout(() => (ui.menu = { title: 'Genre', items: (chans?.genres ?? []).map((g) => ({ label: g, run: () => add({ name: `${g} 24/7`, kind: 'genre', values: [g], shuffle: true }) })) }), 50) },
+        { label: 'A series…', run: () => void setTimeout(() => (ui.menu = { title: 'Series', items: (chans?.series ?? []).map((x) => ({ label: x.name, run: () => add({ name: x.name, kind: 'series', values: [x.id], shuffle: false }) })) }), 50) },
+        { label: 'All films', run: () => add({ name: 'Movies', kind: 'movies', shuffle: true }) },
+        { label: 'Everything', run: () => add({ name: 'Everything', kind: 'all', shuffle: true }) },
+      ],
+    };
+  }
+  function channelMenu(c: ChannelDef) {
+    const list = chans?.channels ?? [];
+    const others = list.filter((x) => x.id !== c.id);
+    const items: { label: string; run: () => void | Promise<void> }[] = [
+      { label: c.shuffle ? 'Play in order' : 'Shuffle', run: () => saveChans(list.map((x) => (x.id === c.id ? { ...x, shuffle: !x.shuffle } : x))) },
+    ];
+    if (c.kind === 'series')
+      items.push({
+        label: 'Add another series…',
+        run: () =>
+          void setTimeout(
+            () =>
+              (ui.menu = {
+                title: 'Add to ' + c.name,
+                items: (chans?.series ?? []).filter((x) => !(c.values ?? []).includes(x.id)).map((x) => ({
+                  label: x.name,
+                  run: () => saveChans(list.map((y) => (y.id === c.id ? { ...y, values: [...(y.values ?? []), x.id] } : y))),
+                })),
+              }),
+            50,
+          ),
+      });
+    items.push({ label: 'Remove this channel', run: () => saveChans(others) });
+    ui.menu = { title: `${c.number} · ${c.name}`, items };
+  }
+
   // Watch together: this TV's sound delay, and the sound check that lines up every room.
   let partyInfo = $state<Awaited<ReturnType<typeof api.party>> | null>(null);
   $effect(() => {
@@ -587,6 +641,17 @@
           <SettingRow navId="first-tvs" label={looking ? 'Looking…' : 'No other Hearth TVs found'} detail="Other Hearth TVs on the same network show up here. Linked TVs share profiles and Continue watching, and you can move what's playing between them (the player's menu, or the Menu button)." />
         {/if}
         <p class="note dim">Linking needs both TVs on the same network. Jellyfin sign-ins aren't shared: sign in on each TV.</p>
+
+      {:else if current === 'channels'}
+        {#if chans && !chans.connected}
+          <SettingRow navId="first-channels" label="Sign in to Jellyfin first" detail="Hearth Channels are made from your Jellyfin library." onclick={() => go({ name: 'jellyfin' })} />
+        {:else}
+          {#each chans?.channels ?? [] as c, i (c.id)}
+            <SettingRow navId={i === 0 ? 'first-channels' : 'ch-' + c.id} label={`${c.number} · ${c.name}`} value={ruleText(c)} onclick={() => channelMenu(c)} />
+          {/each}
+          <SettingRow navId={chans?.channels.length ? 'ch-add' : 'first-channels'} label="Add a channel" detail="Your library as always-on TV: a genre, some series, all your films or everything, back to back. Channels appear in Live TV, with a guide." onclick={addChannel} />
+          <p class="note dim">Every TV in the house shows the same programme at the same time on a channel. Tuning in starts what's on from the right minute.</p>
+        {/if}
 
       {:else if current === 'together'}
         <SettingRow

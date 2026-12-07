@@ -427,3 +427,25 @@ func (c *Client) rated(method, path string) string {
 	}
 	return path + sep + "MaxOfficialRating=" + url.QueryEscape(r)
 }
+
+// Query lists the library's items matching q (IncludeItemTypes, SeriesIds via ParentId,
+// Genres…), recursively, with run times.
+func (c *Client) Query(ctx context.Context, q url.Values) ([]Item, error) {
+	var r struct{ Items []Item }
+	uid := c.settings.Get().Jellyfin.UserID
+	q.Set("Recursive", "true")
+	err := c.do(ctx, "GET", "/Users/"+uid+"/Items?"+q.Encode()+strings.Replace(fields, "Fields=ParentId", "Fields=ParentId,Genres,Overview", 1), nil, &r)
+	return r.Items, err
+}
+
+// Genres of the library's series and films.
+func (c *Client) Genres(ctx context.Context) ([]string, error) {
+	var r struct{ Items []struct{ Name string } }
+	uid := c.settings.Get().Jellyfin.UserID
+	err := c.do(ctx, "GET", "/Genres?UserId="+uid+"&IncludeItemTypes=Series,Movie&Recursive=true", nil, &r)
+	var out []string
+	for _, g := range r.Items {
+		out = append(out, g.Name)
+	}
+	return out, err
+}

@@ -57,6 +57,14 @@ func (s *Server) livePlay(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusForbidden, err.Error())
 		return
 	}
+	if strings.HasPrefix(req.ID, "hc:") { // a Hearth Channel
+		if err := s.playChannel(req.ID); err != nil {
+			jsonErr(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		ok(w)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	ch, u, done, err := s.LiveTV.Play(ctx, req.ID)

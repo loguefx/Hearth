@@ -79,6 +79,8 @@ type Settings struct {
 	Sources          []string `json:"sources"` // extra catalog URLs
 	MediaDirs        []string `json:"mediaDirs"`
 	Tuners           []string `json:"tuners"` // HDHomeRun addresses added by hand
+	// Channels: Hearth Channels, the Jellyfin library as always-on channels.
+	Channels []ChannelDef `json:"channels"`
 	// SoundDelay: how late this TV's speakers play (ms), set in a Watch together sound
 	// check; nil = what the TV reports over HDMI.
 	SoundDelay     *int          `json:"soundDelay,omitempty"`
@@ -205,4 +207,16 @@ func WriteJSON(path string, v any) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// ChannelDef is one Hearth Channel: what it plays, and since when (the schedule repeats
+// from Epoch, so every TV agrees on what's on).
+type ChannelDef struct {
+	ID      string   `json:"id"`
+	Number  string   `json:"number"`
+	Name    string   `json:"name"`
+	Kind    string   `json:"kind"`             // series | genre | movies | all
+	Values  []string `json:"values,omitempty"` // series ids, or genre names
+	Shuffle bool     `json:"shuffle"`
+	Epoch   int64    `json:"epoch"` // unix seconds
 }

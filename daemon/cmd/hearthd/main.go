@@ -313,7 +313,8 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 
 	// Live TV: HDHomeRun tuners and Jellyfin's Live TV; tuner recordings are made here.
 	srv.LiveTV = &livetv.Manager{Log: log.With("component", "livetv"), Jellyfin: srv.Jellyfin,
-		Tuners: func() []string { return settings.Get().Tuners }}
+		Tuners: func() []string { return settings.Get().Tuners },
+		Hearth: &livetv.HearthChannels{C: srv.Jellyfin, Defs: func() []config.ChannelDef { return settings.Get().Channels }}}
 	srv.LiveTV.Rec = &livetv.Recorder{
 		Log: log.With("component", "recorder"), File: filepath.Join(dataDir, "recordings.json"),
 		Dir: func() string {

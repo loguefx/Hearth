@@ -11,6 +11,17 @@ export interface CECStatus {
   message: string;
 }
 
+// Hearth Channels: the Jellyfin library as always-on channels.
+export interface ChannelDef {
+  id?: string;
+  number?: string;
+  name: string;
+  kind: 'series' | 'genre' | 'movies' | 'all';
+  values?: string[];
+  shuffle: boolean;
+  epoch?: number;
+}
+
 // Watch together between Hearth TVs (docs/ui/08-watch-together.md).
 export interface PartyMember {
   id: string;
@@ -596,6 +607,8 @@ export const api = {
   partySwitch: (member: string, patch: PartySwitch) => post('/api/party/switch', { member, ...patch }),
   partySoundCheck: (tvs: string[] = []) => post<{ party: string; notReached: string[] }>('/api/party/soundcheck', { tvs }),
   partyNow: () => get<{ t: number; party: PartyView }>('/api/party/now'),
+  channels: () => get<{ channels: ChannelDef[]; connected: boolean; genres?: string[]; series?: { id: string; name: string }[] }>('/api/channels'),
+  saveChannels: (channels: ChannelDef[]) => post<ChannelDef[]>('/api/channels', { channels }),
   partyMove: (to: string) => post('/api/party/move', { to }),
   partyWall: (cols: number, rows: number, order: string[] = []) => post('/api/party/wall', { cols, rows, order }),
   fireplace: (on: boolean, everywhere = true) => post('/api/fireplace', { on, everywhere }),
