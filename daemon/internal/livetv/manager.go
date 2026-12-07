@@ -20,6 +20,8 @@ type Manager struct {
 	Rec      *Recorder
 	// Hearth: Hearth Channels (the Jellyfin library as channels); nil = none.
 	Hearth *HearthChannels
+	// Lists: channel lists (Free TV and your own M3U playlists), from Settings.
+	Lists func() []*M3U
 
 	mu         sync.Mutex
 	hd         map[string]*HDHomeRun
@@ -91,6 +93,11 @@ func (m *Manager) Sources(ctx context.Context) []Source {
 			out = append(out, m.Hearth)
 		}
 	}
+	if m.Lists != nil {
+		for _, l := range m.Lists() {
+			out = append(out, l)
+		}
+	}
 	return out
 }
 
@@ -134,7 +141,21 @@ func (m *Manager) Guide(ctx context.Context, from, to time.Time) ([]Channel, []P
 }
 
 func (m *Manager) source(ctx context.Context, id string) (Source, error) {
+	if strings.HasPrefix(id, "m3u:") { // a channel list: m3u:<list>:<channel>
+		parts := strings.SplitN(id, ":", 3)
+		if m.Lists != nil && len(parts) == 3 {
+			for _, l := range m.Lists() {
+				if l.ID == parts[1] {
+					return l, nil
+				}
+			}
+		}
+		return nil, errors.New("that channel list isn't set up any more")
+	}
 	for _, s := range m.Sources(ctx) {
+		if _, isList := s.(*M3U); isList {
+			continue
+		}
 		if strings.HasPrefix(id, hcPrefix) != (s.Name() == "Hearth Channels") {
 			continue
 		}

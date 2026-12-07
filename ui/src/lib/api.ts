@@ -130,6 +130,8 @@ export interface Settings {
   screensaver: number; // minutes, 0 = off
   screensaverStyle: '' | 'fire' | 'fire-sound';
   partyAddress: string;
+  freeTV: string; // country code, '' = off
+  lists: { id: string; name: string; url: string; guide?: string }[] | null;
   profilesAsk: boolean;
   tmdbSet: boolean;
   overscan: number;

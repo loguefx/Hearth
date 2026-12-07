@@ -84,6 +84,10 @@ type Settings struct {
 	PartyAddress string `json:"partyAddress"`
 	// Channels: Hearth Channels, the Jellyfin library as always-on channels.
 	Channels []ChannelDef `json:"channels"`
+	// FreeTV: free channels broadcasters stream themselves (iptv-org), for this country code
+	// ("us", "gb"…); "" = off. Lists: your own M3U playlists of live channels.
+	FreeTV string    `json:"freeTV"`
+	Lists  []ListDef `json:"lists"`
 	// SoundDelay: how late this TV's speakers play (ms), set in a Watch together sound
 	// check; nil = what the TV reports over HDMI.
 	SoundDelay     *int          `json:"soundDelay,omitempty"`
@@ -222,4 +226,12 @@ type ChannelDef struct {
 	Values  []string `json:"values,omitempty"` // series ids, or genre names
 	Shuffle bool     `json:"shuffle"`
 	Epoch   int64    `json:"epoch"` // unix seconds
+}
+
+// ListDef is a channel list added by hand (an M3U playlist and its XMLTV guide).
+type ListDef struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	URL   string `json:"url"`
+	Guide string `json:"guide,omitempty"`
 }

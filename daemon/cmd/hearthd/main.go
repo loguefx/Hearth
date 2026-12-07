@@ -19,10 +19,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -314,7 +316,8 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	// Live TV: HDHomeRun tuners and Jellyfin's Live TV; tuner recordings are made here.
 	srv.LiveTV = &livetv.Manager{Log: log.With("component", "livetv"), Jellyfin: srv.Jellyfin,
 		Tuners: func() []string { return settings.Get().Tuners },
-		Hearth: &livetv.HearthChannels{C: srv.Jellyfin, Defs: func() []config.ChannelDef { return settings.Get().Channels }}}
+		Hearth: &livetv.HearthChannels{C: srv.Jellyfin, Defs: func() []config.ChannelDef { return settings.Get().Channels }},
+		Lists:  channelLists(settings)}
 	srv.LiveTV.Rec = &livetv.Recorder{
 		Log: log.With("component", "recorder"), File: filepath.Join(dataDir, "recordings.json"),
 		Dir: func() string {
@@ -503,4 +506,36 @@ func spotifyEvent(listen, dataDir string) int {
 	}
 	resp.Body.Close()
 	return 0
+}
+
+// channelLists: Free TV and the channel lists from Settings, each kept (with its cached
+// channels and guide) for as long as it stays the same.
+func channelLists(settings *config.Store) func() []*livetv.M3U {
+	var mu sync.Mutex
+	kept := map[string]*livetv.M3U{}
+	return func() []*livetv.M3U {
+		st := settings.Get()
+		var want []*livetv.M3U
+		if cc := strings.ToLower(strings.TrimSpace(st.FreeTV)); cc != "" {
+			want = append(want, &livetv.M3U{ID: "free", Title: "Free TV", NumberAt: 2000, Skip: livetv.FreeTVSkip,
+				URL: "https://iptv-org.github.io/iptv/countries/" + url.PathEscape(cc) + ".m3u"})
+		}
+		for i, l := range st.Lists {
+			want = append(want, &livetv.M3U{ID: l.ID, Title: l.Name, URL: l.URL, GuideURL: l.Guide, NumberAt: 3000 + i*1000})
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		out := make([]*livetv.M3U, 0, len(want))
+		next := map[string]*livetv.M3U{}
+		for _, w := range want {
+			key := w.ID + "|" + w.URL + "|" + w.GuideURL
+			if k, ok := kept[key]; ok {
+				w = k
+			}
+			next[key] = w
+			out = append(out, w)
+		}
+		kept = next
+		return out
+	}
 }

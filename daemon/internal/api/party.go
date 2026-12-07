@@ -260,10 +260,17 @@ func (s *Server) hostWith(src partySource, pos float64) (party.View, error) {
 		if err != nil {
 			return party.View{}, err
 		}
-		h.relay = party.NewRelay(u, done)
-		if err := h.relay.Start(); err != nil {
-			done()
-			return party.View{}, err
+		if isHLS(u) { // (most internet channels): one copy, turned into a single stream for the relay
+			if err := s.relayHLS(h, u, done); err != nil {
+				done()
+				return party.View{}, err
+			}
+		} else {
+			h.relay = party.NewRelay(u, done)
+			if err := h.relay.Start(); err != nil {
+				done()
+				return party.View{}, err
+			}
 		}
 	}
 	if src.Kind == "room" { // music in every room: this TV's own sound, captured
@@ -2686,4 +2693,35 @@ func (s *Server) partyWeb(w http.ResponseWriter, r *http.Request) {
 		"at":    float64(v.State.At-off.Nanoseconds()) / 1e6, // ms, this TV's clock
 		"delay": me.Delay, "live": v.Live, "volume": me.Volume, "muted": me.ID != "" && !me.Sound,
 	})
+}
+
+// isHLS: a playlist of segments (internet channels), not one continuous stream.
+func isHLS(u string) bool {
+	p, err := url.Parse(u)
+	return err == nil && strings.HasSuffix(strings.ToLower(p.Path), ".m3u8")
+}
+
+// relayHLS reads an HLS channel once (ffmpeg, no re-encoding) and relays it as one stream,
+// so every TV in the party gets the same pictures with the same clock.
+func (s *Server) relayHLS(h *hostParty, u string, done func()) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error",
+		"-i", u, "-map", "0", "-c", "copy", "-f", "mpegts", "-")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return err
+	}
+	h.relay = party.NewRelayFrom(func() {
+		cancel()
+		_ = cmd.Wait()
+		done()
+	})
+	h.relay.Backlog = 6 << 20
+	h.relay.StartFrom(out, cancel)
+	return nil
 }

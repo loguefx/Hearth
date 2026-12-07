@@ -29,7 +29,7 @@
     { id: 'casting', label: 'Casting' },
     { id: 'tvs', label: 'Other TVs' },
     { id: 'together', label: 'Watch together' },
-    { id: 'channels', label: 'Hearth Channels' },
+    { id: 'channels', label: 'Live TV & channels' },
     { id: 'cec', label: 'HDMI-CEC' },
     { id: 'remotes', label: 'Remotes' },
     { id: 'media', label: 'Media' },
@@ -111,6 +111,41 @@
       ],
     };
   }
+  // Free TV (iptv-org's list of channels broadcasters stream for free) and your own lists.
+  const countries: [string, string][] = [
+    ['us', 'United States'], ['ca', 'Canada'], ['gb', 'United Kingdom'], ['ie', 'Ireland'], ['au', 'Australia'], ['nz', 'New Zealand'],
+    ['de', 'Germany'], ['fr', 'France'], ['es', 'Spain'], ['it', 'Italy'], ['nl', 'Netherlands'], ['mx', 'Mexico'], ['br', 'Brazil'], ['in', 'India'],
+  ];
+  function pickFreeTV() {
+    const cur = s?.freeTV ?? '';
+    ui.menu = {
+      title: 'Free TV channels from',
+      items: [
+        { label: (cur === '' ? '✓  ' : '') + 'Off', run: () => set({ freeTV: '' }) },
+        ...countries.map(([cc, name]) => ({ label: (cc === cur ? '✓  ' : '') + name, run: () => set({ freeTV: cc }) })),
+      ],
+    };
+  }
+  function addList() {
+    editText('Channel list address (M3U)', 'https://', (u) => {
+      const url = u.trim();
+      if (!/^https?:\/\/./.test(url)) return;
+      editText('Its guide (XMLTV), if separate', '', (g) => {
+        const lists = [...(s?.lists ?? []), { id: Math.random().toString(36).slice(2, 8), name: new URL(url).hostname, url, guide: g.trim() || undefined }];
+        set({ lists });
+      }, false, 'Leave empty if the list names its own guide');
+    });
+  }
+  function listMenu(l: { id: string; name: string; url: string }) {
+    ui.menu = {
+      title: l.name,
+      items: [
+        { label: 'Rename', run: () => void setTimeout(() => editText('Name', l.name, (n) => set({ lists: (s?.lists ?? []).map((x) => (x.id === l.id ? { ...x, name: n.trim() || x.name } : x)) })), 50) },
+        { label: 'Remove this list', run: () => set({ lists: (s?.lists ?? []).filter((x) => x.id !== l.id) }) },
+      ],
+    };
+  }
+
   function channelMenu(c: ChannelDef) {
     const list = chans?.channels ?? [];
     const others = list.filter((x) => x.id !== c.id);
@@ -643,13 +678,25 @@
         <p class="note dim">Linking needs both TVs on the same network. Jellyfin sign-ins aren't shared: sign in on each TV.</p>
 
       {:else if current === 'channels'}
+        <SettingRow
+          navId="first-channels"
+          label="Free TV"
+          value={s.freeTV ? (countries.find(([cc]) => cc === s.freeTV)?.[1] ?? s.freeTV) : 'Off'}
+          detail="Official free channels — news, local stations, and hundreds of free channels from the networks themselves — in Live TV with a guide, no accounts. Unofficial re-streams are left out."
+          onclick={pickFreeTV}
+        />
+        {#each s.lists ?? [] as l (l.id)}
+          <SettingRow navId={'list-' + l.id} label={l.name} value="Channel list" detail={l.url} onclick={() => listMenu(l)} />
+        {/each}
+        <SettingRow navId="list-add" label="Add a channel list" detail="Any M3U playlist of live channels (an IPTV service, an ErsatzTV or Tunarr server) with its XMLTV guide." onclick={addList} />
+        <p class="st-title section-gap">Hearth Channels</p>
         {#if chans && !chans.connected}
-          <SettingRow navId="first-channels" label="Sign in to Jellyfin first" detail="Hearth Channels are made from your Jellyfin library." onclick={() => go({ name: 'jellyfin' })} />
+          <SettingRow navId="ch-signin" label="Sign in to Jellyfin first" detail="Hearth Channels are made from your Jellyfin library." onclick={() => go({ name: 'jellyfin' })} />
         {:else}
           {#each chans?.channels ?? [] as c, i (c.id)}
-            <SettingRow navId={i === 0 ? 'first-channels' : 'ch-' + c.id} label={`${c.number} · ${c.name}`} value={ruleText(c)} onclick={() => channelMenu(c)} />
+            <SettingRow navId={'ch-' + c.id} label={`${c.number} · ${c.name}`} value={ruleText(c)} onclick={() => channelMenu(c)} />
           {/each}
-          <SettingRow navId={chans?.channels.length ? 'ch-add' : 'first-channels'} label="Add a channel" detail="Your library as always-on TV: a genre, some series, all your films or everything, back to back. Channels appear in Live TV, with a guide." onclick={addChannel} />
+          <SettingRow navId="ch-add" label="Add a channel" detail="Your library as always-on TV: a genre, some series, all your films or everything, back to back. Channels appear in Live TV, with a guide." onclick={addChannel} />
           <p class="note dim">Every TV in the house shows the same programme at the same time on a channel. Tuning in starts what's on from the right minute.</p>
         {/if}
 
@@ -923,6 +970,9 @@
   }
   .status.ok .dot {
     background: #3ddc84;
+  }
+  .section-gap {
+    margin: 1.5rem 0 0.25rem;
   }
   .st-title {
     margin: 0;
