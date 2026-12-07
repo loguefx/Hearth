@@ -69,6 +69,7 @@ type Server struct {
 	tg          together      // watch together (Jellyfin SyncPlay)
 	pt          partyState    // watch together between Hearth TVs
 	slp         sleepState    // the sleep timer
+	fy          forYouCache   // the For You Home's rows
 	sp          spotifyState  // Spotify Connect: what plays
 	pl          privateListen // private listening on a phone
 	par         parental      // kids profiles: parent PIN unlock, time limits
@@ -276,6 +277,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/party/subs", s.partySubs)
 	api.HandleFunc("POST /api/party/music", s.partyMusic)
 	api.HandleFunc("GET /api/sleep", s.sleepAPI)
+	api.HandleFunc("GET /api/foryou", s.forYou)
+	api.HandleFunc("POST /api/foryou/open", s.forYouOpen)
+	api.HandleFunc("GET /api/watchlist", s.watchlistAPI)
+	api.HandleFunc("POST /api/watchlist", s.watchlistAPI)
 	api.HandleFunc("GET /api/channels", s.channelsGet)
 	api.HandleFunc("POST /api/channels", s.channelsSave)
 	api.HandleFunc("POST /api/fireplace", s.fireplaceAPI)

@@ -74,6 +74,8 @@ export const ui = $state({
   peersRev: 0,
   /** Bumped when Watch together changes here or on a linked TV. */
   partyRev: 0,
+  /** Bumped when the For You rows change (the Watchlist). */
+  forYouRev: 0,
   /** The fireplace was turned on (or off) for this TV from a phone. */
   fireplace: null as null | { on: boolean; at: number },
   /** The phone setting the TV up (first-boot setup from a phone). */
@@ -359,6 +361,9 @@ export function connectEvents() {
         break;
       case 'spotify':
         ui.spotify = ev.data;
+        break;
+      case 'foryou':
+        ui.forYouRev++;
         break;
       case 'fireplace':
         ui.fireplace = { on: ev.data.on, at: Date.now() };

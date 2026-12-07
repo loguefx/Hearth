@@ -11,6 +11,23 @@ export interface CECStatus {
   message: string;
 }
 
+// For You: titles you can watch, from your history across every service.
+export interface ForYouCard {
+  tmdbId?: number;
+  type: 'movie' | 'tv';
+  name: string;
+  year?: string;
+  poster?: string;
+  overview?: string;
+  services: { appId?: string; name: string; itemId?: string }[];
+  listed?: boolean;
+}
+export interface ForYouRow {
+  id: string;
+  title: string;
+  items: ForYouCard[];
+}
+
 // Hearth Channels: the Jellyfin library as always-on channels.
 export interface ChannelDef {
   id?: string;
@@ -613,6 +630,10 @@ export const api = {
   partySwitch: (member: string, patch: PartySwitch) => post('/api/party/switch', { member, ...patch }),
   partySoundCheck: (tvs: string[] = []) => post<{ party: string; notReached: string[] }>('/api/party/soundcheck', { tvs }),
   partyNow: () => get<{ t: number; party: PartyView }>('/api/party/now'),
+  forYou: (fresh = false) => get<{ rows: ForYouRow[]; needsKey?: boolean }>('/api/foryou' + (fresh ? '?fresh=1' : '')),
+  forYouOpen: (appId: string, name: string, itemId = '') => post('/api/foryou/open', { appId, name, itemId }),
+  watchlistAdd: (card: ForYouCard) => post<ForYouCard[]>('/api/watchlist', { add: card }),
+  watchlistRemove: (tmdbId: number) => post<ForYouCard[]>('/api/watchlist', { remove: tmdbId }),
   channels: () => get<{ channels: ChannelDef[]; connected: boolean; genres?: string[]; series?: { id: string; name: string }[] }>('/api/channels'),
   saveChannels: (channels: ChannelDef[]) => post<ChannelDef[]>('/api/channels', { channels }),
   partyMove: (to: string) => post('/api/party/move', { to }),

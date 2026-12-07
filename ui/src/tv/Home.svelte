@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { api, type AppInfo, type Featured, type NewItem, type PartyInfo, type Tile } from '../lib/api';
+  import { api, type AppInfo, type Featured, type ForYouCard, type ForYouRow, type NewItem, type PartyInfo, type Tile } from '../lib/api';
   import NewTile from './NewTile.svelte';
+  import PosterTile from './PosterTile.svelte';
   import { averageColor, blur } from '../lib/blurhash';
   import { focus, focusInitial, intercept } from '../lib/nav';
   import { appById, attempt, canSignOut, go, loadCatalog, loadContinue, openApp, showOpening, signOutApp, tintFrom, toast, ui } from '../lib/store.svelte';
@@ -57,6 +58,32 @@
   });
   async function joinParty(host: string) {
     await attempt(api.partyJoin(host), "Couldn't join");
+  }
+
+  // For You: titles like the ones you watch, that you can watch (your apps, your library).
+  let forYou = $state<ForYouRow[]>([]);
+  $effect(() => {
+    void ui.state?.profile.id;
+    void ui.state?.settings.tmdbSet;
+    void ui.forYouRev;
+    void ui.played;
+    api.forYou().then((r) => (forYou = r.rows)).catch(() => {});
+  });
+  function cardMenu(c: ForYouCard) {
+    const items = c.services.map((sv) => ({
+      label: sv.appId === 'jellyfin' ? 'Play from your library' : `Watch on ${appById(sv.appId ?? '')?.name ?? sv.name}`,
+      run: async () => {
+        if (sv.appId !== 'jellyfin') showOpening(appById(sv.appId ?? ''));
+        if (!(await attempt(api.forYouOpen(sv.appId ?? '', c.name, sv.itemId ?? ''), "Couldn't open it"))) ui.opening = null;
+      },
+    }));
+    if (c.tmdbId)
+      items.push(
+        c.listed
+          ? { label: 'Remove from your Watchlist', run: async () => void (await attempt(api.watchlistRemove(c.tmdbId!))) }
+          : { label: 'Add to your Watchlist', run: async () => void ((await attempt(api.watchlistAdd(c))) && toast('On your Watchlist', c.name)) },
+      );
+    ui.menu = { title: c.year ? `${c.name} (${c.year})` : c.name, items };
   }
 
   // New for you: new episodes and seasons of shows you watch in streaming apps.
@@ -328,6 +355,17 @@
         </div>
       </section>
     {/if}
+
+    {#each forYou as row (row.id)}
+      <section class="row">
+        <h2 class="row-title">{row.title}</h2>
+        <div class="track" data-nav-row data-nav-track onfocusin={leaveContinue}>
+          {#each row.items as c (c.tmdbId || c.name)}
+            <PosterTile card={c} onclick={() => cardMenu(c)} />
+          {/each}
+        </div>
+      </section>
+    {/each}
 
     {#if fresh.length}
       <section class="row">

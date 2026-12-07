@@ -45,13 +45,20 @@
       showOpening(appById(p.appId!));
       attempt(api.searchOpen(p.appId!, r.title), `Couldn't open ${p.name}`).then((ok) => !ok && (ui.opening = null));
     };
+    const m = /^tmdb-(movie|tv)-(\d+)$/.exec(r.id);
+    const save = m
+      ? [{ label: 'Add to your Watchlist', run: async () => void ((await attempt(api.watchlistAdd({ tmdbId: +m[2], type: m[1] as 'movie' | 'tv', name: r.title, poster: r.artwork, year: /\b(19|20)\d\d\b/.exec(r.subtitle)?.[0], services: [] }))) && toast('On your Watchlist', r.title)) }]
+      : [];
     if (!known.length) {
       const names = (r.services ?? []).map((p) => p.name).join(', ');
+      if (save.length) return (ui.menu = { title: names ? `${r.title} is on ${names}` : `${r.title} isn't streaming here`, items: save });
       return toast(`${r.title} isn't on a service Hearth has`, names ? `It's on ${names}.` : 'No streaming service carries it where you are.');
     }
-    if (mine.length === 1) return openOn(mine[0]);
     const list = mine.length ? [...mine, ...known.filter((p) => !mine.includes(p))] : known;
-    ui.menu = { title: `Watch ${r.title} on`, items: list.map((p) => ({ label: p.name + (p.itemId || appById(p.appId!)?.installed ? '' : ' (get the app)'), run: () => openOn(p) })) };
+    ui.menu = {
+      title: r.title,
+      items: [...list.map((p) => ({ label: (p.itemId ? 'Play from your library' : `Watch on ${p.name}`) + (p.itemId || appById(p.appId!)?.installed ? '' : ' (get the app)'), run: () => openOn(p) })), ...save],
+    };
   }
 
   async function open(r: SearchResult) {
