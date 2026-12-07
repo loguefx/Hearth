@@ -2,7 +2,7 @@
   // The phone's Watch together tab: every TV's picture, sound, volume, language and sound
   // delay; adding TVs; the sound check; and this phone as headphones.
   import { onDestroy } from 'svelte';
-  import { api, type PartyInfo, type PartyMember, type PartySwitch, type PartyTrack } from '../lib/api';
+  import { api, type PartyInfo, type PartyMember, type PartySwitch, type PartyTrack, type QueueItem as QueueItemT } from '../lib/api';
   import { PartyClock, PartyListener, parseVTT } from './partyListen';
 
   let { note }: { note: (msg: string) => void } = $props();
@@ -62,6 +62,21 @@
   }
 
   // --- this phone as headphones ---
+  // --- the queue ---
+  let findQ = $state('');
+  let found = $state<QueueItemT[]>([]);
+  let finding = $state(false);
+  async function find() {
+    if (!findQ.trim()) return;
+    finding = true;
+    found = await api.partyFind(findQ.trim()).catch((e) => (note(e.message), []));
+    finding = false;
+  }
+  function clockOf(sec: number) {
+    const t = Math.floor(sec);
+    return t >= 3600 ? `${Math.floor(t / 3600)}:${String(Math.floor(t / 60) % 60).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}` : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  }
+
   // --- sleep timers ---
   function sleepLabel(m: PartyMember) {
     if (m.sleepEnd) return 'At the end';
@@ -143,6 +158,16 @@
   <p class="dim">Loading…</p>
 {:else if !p}
   <h2>Watch together</h2>
+  {#each info.saved ?? [] as sp (sp.id)}
+    <section class="card">
+      <p class="dim small">Pick up {sp.name}'s party · at {clockOf(sp.pos)} · {sp.members.map((m) => m.name).join(', ')}</p>
+      <p class="title">{sp.title}</p>
+      <div class="row">
+        <button class="btn primary" disabled={!!busy} onclick={() => act('resume', () => api.partyResume(sp.id), 'Asking everyone back…')}>Resume together</button>
+        <button class="btn" disabled={!!busy} onclick={() => act('forget', () => api.partyForget(sp.id))}>Forget</button>
+      </div>
+    </section>
+  {/each}
   {#if info.nearby.length}
     {#each info.nearby as ad (ad.id)}
       <section class="card">
@@ -195,6 +220,37 @@
       {/if}
     </div>
   </section>
+
+  {#if p.kind === 'jellyfin' || p.kind === 'local'}
+    <section class="card">
+      <p class="title small-title">Up next</p>
+      {#each p.queue ?? [] as q, i (q.entry)}
+        <div class="qrow">
+          {#if q.artwork}<img src={q.artwork} alt="" />{/if}
+          <div class="qtext">
+            <span>{q.title}</span>
+            {#if q.by}<span class="dim small">added by {q.by}</span>{/if}
+          </div>
+          <button class="mini" onclick={() => act('', () => api.partyQueue('next', { entry: q.entry }), 'Playing it now')}>▶</button>
+          {#if i > 0}<button class="mini" onclick={() => act('', () => api.partyQueue('top', { entry: q.entry }))}>↑</button>{/if}
+          <button class="mini" onclick={() => act('', () => api.partyQueue('remove', { entry: q.entry }))}>✕</button>
+        </div>
+      {:else}
+        <p class="dim small">{p.kind === 'jellyfin' ? 'Nothing added: a series carries on with its next episode.' : 'Nothing added yet.'}</p>
+      {/each}
+      <form class="find" onsubmit={(e) => { e.preventDefault(); find(); }}>
+        <input bind:value={findQ} placeholder="Add from Jellyfin…" autocomplete="off" enterkeyhint="search" />
+        <button class="btn" type="submit" disabled={finding}>{finding ? '…' : 'Search'}</button>
+      </form>
+      {#each found as r (r.source)}
+        <div class="qrow">
+          {#if r.artwork}<img src={r.artwork} alt="" />{/if}
+          <div class="qtext"><span>{r.title}</span>{#if r.subtitle}<span class="dim small">{r.subtitle}</span>{/if}</div>
+          <button class="mini" onclick={() => { found = found.filter((x) => x !== r); act('', () => api.partyQueue('add', { source: r.source }), 'Added'); }}>＋</button>
+        </div>
+      {/each}
+    </section>
+  {/if}
 
   {#each p.members as m (m.id)}
     <section class="card tv">
@@ -458,6 +514,49 @@
   .stepper b {
     min-width: 4.2rem;
     text-align: center;
+  }
+  .qrow {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .qrow img {
+    width: 4.5rem;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 0.4rem;
+  }
+  .qtext {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .qtext > span:first-child {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mini {
+    width: 2.3rem;
+    height: 2.3rem;
+    border-radius: 0.7rem;
+    background: var(--surface-raised);
+    font-weight: 700;
+  }
+  .find {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .find input {
+    flex: 1;
+    min-width: 0;
+    padding: 0.6rem 0.8rem;
+    border-radius: 0.8rem;
+    background: var(--surface-raised);
+    border: 1px solid var(--line);
+    color: inherit;
   }
   .caption {
     min-height: 6.5rem;

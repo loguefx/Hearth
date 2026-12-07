@@ -50,6 +50,29 @@ export interface PartyView {
   note?: string;
   noteAt?: number;
   ended?: boolean;
+  seq?: number;
+  queue?: QueueItem[];
+  wallCols?: number;
+  wallRows?: number;
+}
+export interface QueueItem {
+  entry: string;
+  kind: string;
+  source: string;
+  title: string;
+  subtitle?: string;
+  artwork?: string;
+  by?: string;
+}
+export interface SavedParty {
+  id: string;
+  name: string; // "Friday night"
+  kind: string;
+  title: string;
+  artwork?: string;
+  pos: number;
+  members: PartyMember[];
+  at: string;
 }
 export interface PartyAd {
   id: string;
@@ -67,6 +90,7 @@ export interface PartyInfo {
   me: string;
   soundDelay: number;
   soundDelayAuto: boolean;
+  saved: SavedParty[];
 }
 export interface PartySwitch {
   video?: boolean;
@@ -570,6 +594,10 @@ export const api = {
   partySoundCheck: (tvs: string[] = []) => post<{ party: string; notReached: string[] }>('/api/party/soundcheck', { tvs }),
   partyNow: () => get<{ t: number; party: PartyView }>('/api/party/now'),
   partyMove: (to: string) => post('/api/party/move', { to }),
+  partyFind: (q: string) => get<QueueItem[]>('/api/party/find?q=' + encodeURIComponent(q)),
+  partyQueue: (action: 'add' | 'remove' | 'top' | 'next', arg: { source?: string; entry?: string }) => post('/api/party/queue', { action, ...arg }),
+  partyResume: (id: string) => post<{ party: string; notReached: string[] }>('/api/party/resume', { id }),
+  partyForget: (id: string) => post('/api/party/forget', { id }),
   partyMusic: (tvs: string[] = []) => post<{ party: string; notReached: string[] }>('/api/party/music', { tvs }),
   sleep: () => get<{ at: number; end: boolean }>('/api/sleep'),
   setSleep: (minutes: number, end = false) => post<{ at: number; end: boolean }>('/api/sleep', { minutes, end }),

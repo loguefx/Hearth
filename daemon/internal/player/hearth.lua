@@ -697,6 +697,11 @@ open_party = function()
       local id = m.id
       items[#items + 1] = { label = m.name .. tags, value = summary(m), run = function() open_member(id) return true end }
     end
+    local queue = party.queue or {}
+    if #queue > 0 then
+      items[#items + 1] = { label = 'Up next: ' .. queue[1].title, value = #queue > 1 and ('+' .. (#queue - 1) .. ' more') or nil,
+        run = function() msg('party-next') say('Playing ' .. queue[1].title) end }
+    end
     for _, tv in ipairs(party.tvs or {}) do
       items[#items + 1] = { label = 'Add ' .. tv.name, run = function()
         msg('party-add', tv.id)
@@ -917,7 +922,7 @@ bind('back', function()
     if commit_timer then commit_timer:kill() end
     return show()
   end
-  mp.command('quit-watch-later')
+  mp.command('quit-watch-later 4') -- (4: the viewer stopped it, not the end of the video)
 end)
 
 -- ---------- reacting to the player ----------

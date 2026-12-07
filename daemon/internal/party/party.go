@@ -92,6 +92,24 @@ type View struct {
 	// Jellyfin server it's on.
 	Source string `json:"source,omitempty"`
 	Server string `json:"server,omitempty"`
+	// Seq changes when the party moves on to another video (the queue): every TV reopens.
+	Seq int `json:"seq,omitempty"`
+	// Queue: what plays next, in order (anyone in the party can add).
+	Queue []QueueItem `json:"queue,omitempty"`
+	// Wall: the video wall's layout (0 = off); each member has its tile.
+	WallCols int `json:"wallCols,omitempty"`
+	WallRows int `json:"wallRows,omitempty"`
+}
+
+// QueueItem is one thing waiting to play in the party.
+type QueueItem struct {
+	Entry    string `json:"entry"` // this place in the queue
+	Kind     string `json:"kind"`  // jellyfin
+	Source   string `json:"source"`
+	Title    string `json:"title"`
+	Subtitle string `json:"subtitle,omitempty"`
+	Artwork  string `json:"artwork,omitempty"`
+	By       string `json:"by,omitempty"` // the TV it was added from
 }
 
 // Successor is the TV that carries the party on when the host is gone: the one that joined

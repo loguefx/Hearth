@@ -46,10 +46,14 @@
     if (!party) return null;
     const p = party.party;
     if (p && p.hostId === party.me && !p.members.some((m) => m.id === party!.me))
-      return { id: p.id, host: party.me, line: 'You\'re hosting', title: p.title, art: p.artwork, count: p.members.length, again: true };
+      return { id: p.id, host: party.me, line: 'You\'re hosting', title: p.title, art: p.artwork, count: p.members.length, again: true, saved: false };
     if (p) return null; // watching it already
     const ad = party.nearby.find((a) => a.id !== partyHidden);
-    return ad ? { id: ad.id, host: ad.hostId, line: `${ad.hostName} is hosting`, title: ad.title, art: ad.artwork, count: ad.count, again: false } : null;
+    if (ad) return { id: ad.id, host: ad.hostId, line: `${ad.hostName} is hosting`, title: ad.title, art: ad.artwork, count: ad.count, again: false, saved: false };
+    const sp = party.saved?.find((x) => x.id !== partyHidden);
+    return sp
+      ? { id: sp.id, host: '', line: `Pick up ${sp.name}'s party`, title: sp.title, art: sp.artwork, count: sp.members.length, again: false, saved: true }
+      : null;
   });
   async function joinParty(host: string) {
     await attempt(api.partyJoin(host), "Couldn't join");
@@ -224,12 +228,14 @@
       <div class="party-text">
         <p class="reason"><Icon name="cast" size="1.1rem" /> {partyCard.line}</p>
         <p class="party-title">{partyCard.title}</p>
-        <p class="meta"><span>{partyCard.count} {partyCard.count === 1 ? 'TV' : 'TVs'} watching</span></p>
+        <p class="meta"><span>{partyCard.count} {partyCard.count === 1 ? 'TV' : 'TVs'}{partyCard.saved ? '' : ' watching'}</span></p>
       </div>
-      <button class="pill primary focusable" data-nav data-nav-entry data-nav-id="party-join" onclick={() => joinParty(partyCard!.host)}>
-        <Icon name="play" size="1.25rem" /> {partyCard.again ? 'Watch again' : 'Join'}
+      <button class="pill primary focusable" data-nav data-nav-entry data-nav-id="party-join" onclick={() => (partyCard!.saved ? attempt(api.partyResume(partyCard!.id), "Couldn't pick it up") : joinParty(partyCard!.host))}>
+        <Icon name="play" size="1.25rem" /> {partyCard.saved ? 'Resume together' : partyCard.again ? 'Watch again' : 'Join'}
       </button>
-      {#if partyCard.again}
+      {#if partyCard.saved}
+        <button class="pill focusable" data-nav data-nav-id="party-forget" onclick={() => attempt(api.partyForget(partyCard!.id)).then(() => api.party().then((p) => (party = p)))}>Forget</button>
+      {:else if partyCard.again}
         <button class="pill focusable" data-nav data-nav-id="party-end" onclick={() => attempt(api.partyEnd(), "Couldn't end it")}>End for everyone</button>
       {:else}
         <button class="pill focusable" data-nav data-nav-id="party-later" onclick={() => (partyHidden = partyCard!.id)}>Not now</button>

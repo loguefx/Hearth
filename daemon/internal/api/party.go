@@ -67,6 +67,10 @@ type hostParty struct {
 	waiting      map[string]bool
 	subs         map[chan party.View]string // feeds to member TVs → member id
 	realSink     string                     // music in every room: the TV's real sound output
+	finished     bool                       // the film ended (nothing to pick up later)
+	most         int                        // the most TVs that watched at once
+	everyone     []party.Member             // every TV that took part, as last set
+	restore      map[string]party.Member    // a picked-up party: each TV's settings from before
 }
 
 // follower is one TV keeping its player on a party's timeline.
@@ -86,6 +90,7 @@ type follower struct {
 	count   int    // TVs in the party, as last shown on the player's overlay
 	settle  bool   // corrected something: fine-tune until within a millisecond
 	pushed  string // the party as last sent to the player's overlay
+	seq     int    // which of the party's videos the player has open
 	smooth  party.Smoother
 	waitRp  bool // last "waiting" we reported
 	ready   bool
@@ -138,6 +143,14 @@ func (s *Server) publishLocked() {
 		return
 	}
 	v := h.snapshot()
+	h.most = max(h.most, len(v.Members))
+	for _, m := range v.Members {
+		if i := slices.IndexFunc(h.everyone, func(e party.Member) bool { return e.ID == m.ID }); i >= 0 {
+			h.everyone[i] = m
+		} else {
+			h.everyone = append(h.everyone, m)
+		}
+	}
 	for c := range h.subs {
 		select { // keep only the newest
 		case <-c:
@@ -251,6 +264,8 @@ func (s *Server) endParty(why string) {
 	f := s.pt.follow
 	s.pt.host, s.pt.follow = nil, nil
 	if h != nil {
+		pos := h.view.State.Expected(time.Now())
+		go s.saveForLater(h, pos)
 		h.view.Ended = true
 		v := h.snapshot()
 		for c := range h.subs {
@@ -341,6 +356,10 @@ func (s *Server) partyFeed(w http.ResponseWriter, r *http.Request) {
 		delay, _ := strconv.Atoi(r.URL.Query().Get("delay"))
 		h.view.Members = append(h.view.Members, party.Member{ID: id, Name: p.Name, Video: true, Sound: true, Volume: 100,
 			Delay: max(0, min(500, delay)), DelayAuto: r.URL.Query().Get("auto") == "1", CanHost: r.URL.Query().Get("canhost") == "1"})
+		if old, ok := h.restore[id]; ok { // a picked-up party: as this TV had it
+			m := &h.view.Members[len(h.view.Members)-1]
+			m.Video, m.Sound, m.Volume, m.Audio, m.Sub = old.Video, old.Sound, old.Volume, old.Audio, old.Sub
+		}
 		noteLocked(h, p.Name+" joined")
 		s.Log.Info("joined watch together", "tv", p.Name)
 		go s.announceNow("")
@@ -578,7 +597,7 @@ func (s *Server) partyReport(w http.ResponseWriter, r *http.Request) {
 // followParty starts this TV's player on the party and keeps it on the timeline.
 func (s *Server) followParty(v party.View, base, token string) error {
 	ctx, cancel := context.WithCancel(context.Background())
-	f := &follower{view: v, base: base, token: token, cancel: cancel, changed: make(chan struct{}, 1)}
+	f := &follower{view: v, base: base, token: token, cancel: cancel, changed: make(chan struct{}, 1), seq: v.Seq}
 	if base != "" {
 		off, err := s.measureHost(ctx, base, token)
 		if err != nil {
@@ -649,8 +668,13 @@ func (s *Server) partyClockLoop(ctx context.Context, f *follower) {
 
 // partyPlay opens the party's video on this TV, paused, about where the group is.
 func (s *Server) partyPlay(f *follower) error {
+	s.pt.mu.Lock()
+	s.pt.runs++
+	run := s.pt.runs
+	s.pt.mu.Unlock()
 	f.mu.Lock()
-	v, base, off, run := f.view, f.base, f.offset, f.run
+	f.run = run // (the previous video's player closing is no longer "this TV stopped")
+	v, base, off := f.view, f.base, f.offset
 	f.mu.Unlock()
 	if base == "" {
 		base = "http://127.0.0.1:" + s.Port
@@ -690,8 +714,20 @@ func (s *Server) partyPlay(f *follower) error {
 				s.partyRecord(*h, pos, dur, false, true)
 			}
 			s.pt.mu.Lock()
-			current := s.pt.follow != nil && s.pt.follow.run == run
+			f := s.pt.follow
 			s.pt.mu.Unlock()
+			current := false
+			if f != nil {
+				f.mu.Lock()
+				current = f.run == run
+				f.mu.Unlock()
+			}
+			if current && !v.Live && dur > 0 && pos >= dur-1.5 { // the video ended (not Back)
+				if host {
+					go s.hostVideoEnded() // the next one, or the end of the party
+				}
+				return // members wait for what the host does next
+			}
 			if current { // Back / Stop on this TV: it stops watching (a host keeps serving the others)
 				if host {
 					s.hostStopViewing()
@@ -787,10 +823,21 @@ func (s *Server) partyStep(ctx context.Context, f *follower) bool {
 		}
 		return false
 	}
+	if v.Seq != f.seq { // the party moved on to the next video: open it
+		f.seq = v.Seq
+		f.ready, f.synced, f.settle, f.pushed = false, false, false, ""
+		f.mu.Lock()
+		f.switch_ = party.Member{}
+		f.mu.Unlock()
+		f.smooth.Reset()
+		if err := s.partyPlay(f); err != nil {
+			s.Log.Warn("watch together: couldn't open the next video", "err", err)
+		}
+		return true
+	}
 	if !s.Player.Playing() {
 		return true // opening
 	}
-	s.applySwitches(f, v)
 	// The sound's position: it moves smoothly (the picture's moves a frame at a time) and
 	// it's what you hear when two TVs are in earshot. The picture's when there's no sound.
 	t0 := time.Now()
@@ -804,6 +851,7 @@ func (s *Server) partyStep(ctx context.Context, f *follower) bool {
 	if !ok {
 		return true // still opening
 	}
+	s.applySwitches(f, v) // (once the video is open: its soundtracks exist only then)
 	paused := s.mpvBool("pause")
 	buffering := s.mpvBool("paused-for-cache") || s.mpvBool("seeking")
 	s.pushOverlay(f, v)
@@ -1383,6 +1431,7 @@ func (s *Server) partyGet(w http.ResponseWriter, r *http.Request) {
 	out["canHost"] = !in && s.pt.now != nil && s.Player.Playing()
 	s.pt.mu.Unlock()
 	out["me"] = s.Peers.Self()
+	out["saved"] = s.savedParties()
 	out["soundDelay"], out["soundDelayAuto"] = s.soundDelay()
 	writeJSON(w, out)
 }
@@ -1738,6 +1787,18 @@ func (s *Server) overlayMessage(args []string) {
 			}
 		}
 		err = s.switchMember(ctx, body)
+	case "party-next": // the first thing in the queue, now
+		if !s.inParty() {
+			break
+		}
+		s.pt.mu.Lock()
+		hosting := s.pt.host != nil
+		s.pt.mu.Unlock()
+		if hosting {
+			s.advance(s.Settings.Get().TVName + " skipped ahead")
+		} else if v, _ := s.partyView(); len(v.Queue) > 0 {
+			err = s.forwardToHost(ctx, "/api/party/queue", map[string]any{"action": "next", "entry": v.Queue[0].Entry, "by": s.Settings.Get().TVName})
+		}
 	case "party-move": // id: carry on in that room (it joins, this TV leaves once it's in step)
 		err = s.moveTo(ctx, arg(1))
 	case "sleep": // minutes | end | off: this TV's sleep timer
@@ -2248,7 +2309,7 @@ func (s *Server) partySubs(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	key := v.ID + "/" + strconv.Itoa(track)
+	key := v.ID + "/" + strconv.Itoa(v.Seq) + "/" + strconv.Itoa(track)
 	s.pt.mu.Lock()
 	cached, have := s.pt.subs[key]
 	base := "http://127.0.0.1:" + s.Port

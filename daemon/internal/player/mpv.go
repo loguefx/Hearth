@@ -333,6 +333,11 @@ func (p *Player) Play(req Request) error {
 		r() // the TV's usual mode again
 		os.Remove(sock)
 		os.Remove(info)
+		// A clean exit (code 0) is the video playing to its end; Back, Stop and Hearth
+		// closing it exit with 4. The last position read may be a few seconds old.
+		if err == nil && dur > 0 {
+			pos = dur
+		}
 		var ee *exec.ExitError
 		next := errors.As(err, &ee) && ee.ExitCode() == exitNext && req.OnNext != nil
 		if errors.As(err, &ee) && ee.ExitCode() == exitMove && req.OnMove != nil {
@@ -482,8 +487,8 @@ func (p *Player) writeConfig() (string, error) {
 ESC        script-message hearth back
 BS         script-message hearth back
 Back       script-message hearth back
-q          quit-watch-later
-STOP       quit-watch-later
+q          quit-watch-later 4
+STOP       quit-watch-later 4
 ENTER      script-message hearth ok
 KP_ENTER   script-message hearth ok
 SPACE      script-message hearth playpause
