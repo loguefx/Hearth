@@ -57,28 +57,28 @@ type Jellyfin struct {
 }
 
 type Settings struct {
-	SetupDone    bool     `json:"setupDone"`
-	Language     string   `json:"language"`
-	TVName       string   `json:"tvName"`
-	Theme        string   `json:"theme"`       // dark | light
-	Accent       string   `json:"accent"`      // "" (the theme's own) | blue | violet | rose | amber | green | teal
-	ArtTint      bool     `json:"artTint"`     // tint the accent from the artwork in view
-	Screensaver  int      `json:"screensaver"` // minutes idle before it starts; 0 = never
+	SetupDone   bool   `json:"setupDone"`
+	Language    string `json:"language"`
+	TVName      string `json:"tvName"`
+	Theme       string `json:"theme"`       // dark | light
+	Accent      string `json:"accent"`      // "" (the theme's own) | blue | violet | rose | amber | green | teal
+	ArtTint     bool   `json:"artTint"`     // tint the accent from the artwork in view
+	Screensaver int    `json:"screensaver"` // minutes idle before it starts; 0 = never
 	// ScreensaverStyle: "" artwork from the library, "fire" a fireplace, "fire-sound" with its crackle.
-	ScreensaverStyle string `json:"screensaverStyle"`
-	ProfilesAsk  bool     `json:"profilesAsk"` // "Who's watching?" when Hearth starts (with 2+ profiles)
-	TMDBKey      string   `json:"tmdbKey"`     // themoviedb.org key: Search finds films and shows on any service
-	TMDBSet      bool     `json:"tmdbSet"`     // (sent to the interface instead of the key)
-	Region       string   `json:"region"`      // country for "which service has it", e.g. "US"
-	Overscan     int      `json:"overscan"`    // % trimmed from each edge for TVs that crop the picture (0–6)
-	ReduceMotion bool     `json:"reduceMotion"`
-	NavSound     bool     `json:"navSound"`
-	Passthrough  bool     `json:"passthrough"` // surround formats go to the TV / receiver undecoded
-	Installed    []string `json:"installed"`   // app ids in Home order
-	Hidden       []string `json:"hidden"`
-	Sources      []string `json:"sources"` // extra catalog URLs
-	MediaDirs    []string `json:"mediaDirs"`
-	Tuners       []string `json:"tuners"` // HDHomeRun addresses added by hand
+	ScreensaverStyle string   `json:"screensaverStyle"`
+	ProfilesAsk      bool     `json:"profilesAsk"` // "Who's watching?" when Hearth starts (with 2+ profiles)
+	TMDBKey          string   `json:"tmdbKey"`     // themoviedb.org key: Search finds films and shows on any service
+	TMDBSet          bool     `json:"tmdbSet"`     // (sent to the interface instead of the key)
+	Region           string   `json:"region"`      // country for "which service has it", e.g. "US"
+	Overscan         int      `json:"overscan"`    // % trimmed from each edge for TVs that crop the picture (0–6)
+	ReduceMotion     bool     `json:"reduceMotion"`
+	NavSound         bool     `json:"navSound"`
+	Passthrough      bool     `json:"passthrough"` // surround formats go to the TV / receiver undecoded
+	Installed        []string `json:"installed"`   // app ids in Home order
+	Hidden           []string `json:"hidden"`
+	Sources          []string `json:"sources"` // extra catalog URLs
+	MediaDirs        []string `json:"mediaDirs"`
+	Tuners           []string `json:"tuners"` // HDHomeRun addresses added by hand
 	// SoundDelay: how late this TV's speakers play (ms), set in a Watch together sound
 	// check; nil = what the TV reports over HDMI.
 	SoundDelay     *int          `json:"soundDelay,omitempty"`
