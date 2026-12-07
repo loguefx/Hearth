@@ -4,6 +4,7 @@
   import { onDestroy } from 'svelte';
   import { api, type PartyInfo, type PartyMember, type PartySwitch, type PartyTrack, type QueueItem as QueueItemT } from '../lib/api';
   import { PartyClock, PartyListener, parseVTT } from './partyListen';
+  import qrcode from 'qrcode-generator';
 
   let { note }: { note: (msg: string) => void } = $props();
 
@@ -73,6 +74,30 @@
     peacock: ['Peacock', '3 at once'],
     'paramount-plus': ['Paramount+', '3 at once'],
   };
+
+  // --- friends in other houses ---
+  let invite = $state<{ link: string; code: string } | null>(null);
+  let joinLink = $state('');
+  const inviteQR = $derived.by(() => {
+    if (!invite) return '';
+    const q = qrcode(0, 'M');
+    q.addData(invite.link);
+    q.make();
+    return q.createSvgTag({ cellSize: 5, margin: 2, scalable: true });
+  });
+  async function makeInvite(fresh = false) {
+    try {
+      invite = await api.partyInviteFriends(fresh);
+    } catch (e) {
+      note((e as Error).message);
+    }
+  }
+  async function shareInvite() {
+    if (!invite) return;
+    const text = `Watch "${p?.title}" with us: ${invite.link}`;
+    if (navigator.share) await navigator.share({ text }).catch(() => {});
+    else await navigator.clipboard?.writeText(invite.link).then(() => note('Link copied')).catch(() => note(invite!.link));
+  }
 
   // --- the queue ---
   let findQ = $state('');
@@ -230,6 +255,14 @@
     </p>
   {/if}
   <section class="card">
+    <p class="title small-title">Join a friend's party</p>
+    <p class="dim small">Paste the link a friend sent you: this TV joins them, in step.</p>
+    <form class="find" onsubmit={(e) => { e.preventDefault(); if (joinLink.trim()) act('join', () => api.partyJoinLink(joinLink.trim()), 'Joining…').then(() => (joinLink = '')); }}>
+      <input bind:value={joinLink} placeholder="https://…/party/j/…" inputmode="url" autocomplete="off" />
+      <button class="btn" type="submit" disabled={!!busy || !joinLink.trim()}>Join</button>
+    </form>
+  </section>
+  <section class="card">
     <p class="title small-title">🔥 Fireplace</p>
     <p class="dim small">A crackling fire on {info.tvs.length ? 'every TV — the same flames in every room' : 'the TV'}. Any button on a TV puts it out there.</p>
     <div class="row">
@@ -300,7 +333,7 @@
   {#each p.members as m (m.id)}
     <section class="card tv">
       <p class="title small-title">
-        {m.name}{m.id === info.me ? ' · this TV' : ''}{m.host ? ' · host' : ''}
+        {m.name}{m.id === info.me ? ' · this TV' : ''}{m.host ? ' · host' : ''}{m.friend ? ' · friend' : ''}
         {#if m.waiting}<span class="dim small"> · loading…</span>{/if}
       </p>
       <div class="row">
@@ -368,6 +401,24 @@
         <button class="chip" disabled={!!busy} onclick={() => act('add', () => api.partyAdd(t.id), `Asking ${t.name}…`)}>+ {t.name}</button>
       {/each}
     </div>
+  {/if}
+
+  {#if p.hostId === info.me && p.kind !== 'check' && p.kind !== 'room'}
+    <section class="card">
+      <p class="title small-title">Invite friends</p>
+      {#if invite}
+        <div class="qr">{@html inviteQR}</div>
+        <p class="small link-text">{invite.link}</p>
+        <div class="row">
+          <button class="btn primary" onclick={shareInvite}>Send the link</button>
+          <button class="btn" onclick={() => makeInvite(true)}>New link</button>
+        </div>
+        <p class="dim small">{p.kind === 'web' ? 'Each friend needs the same app on their Hearth TV, signed in.' : 'Friends stream it from this TV, over your internet.'} A new link stops the old one.</p>
+      {:else}
+        <p class="dim small">Friends in other houses join from their own Hearth TV, through your homelab's address.</p>
+        <button class="btn wide" onclick={() => makeInvite()}>Make an invite link</button>
+      {/if}
+    </section>
   {/if}
 
   {#if p.members.length > 1 && p.kind !== 'room' && p.kind !== 'check'}
@@ -637,6 +688,22 @@
     background: var(--surface-raised);
     border: 1px solid var(--line);
     color: inherit;
+  }
+  .qr {
+    width: 11rem;
+    align-self: center;
+    background: #fff;
+    border-radius: 0.6rem;
+    padding: 0.4rem;
+  }
+  .qr :global(svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .link-text {
+    word-break: break-all;
+    text-align: center;
   }
   .caption {
     min-height: 6.5rem;

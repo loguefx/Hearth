@@ -73,6 +73,8 @@ type hostParty struct {
 	most         int                        // the most TVs that watched at once
 	everyone     []party.Member             // every TV that took part, as last set
 	restore      map[string]party.Member    // a picked-up party: each TV's settings from before
+	code         string                     // friends' invite code ("" = not invited)
+	friends      map[string]friend          // friends' TVs, by their token
 }
 
 // follower is one TV keeping its player on a party's timeline.
@@ -366,6 +368,10 @@ func (s *Server) partyClock(w http.ResponseWriter, r *http.Request) {
 func (s *Server) partyFeed(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("member")
 	p, linked := s.Peers.Get(id)
+	fr, isFriend := friendFrom(r)
+	if isFriend { // a friend's TV: its invite says who it is
+		id, p, linked = fr.ID, peers.Peer{ID: fr.ID, Name: fr.Name}, true
+	}
 	if !linked {
 		jsonErr(w, http.StatusForbidden, "only linked TVs can join")
 		return
@@ -381,7 +387,8 @@ func (s *Server) partyFeed(w http.ResponseWriter, r *http.Request) {
 	if !slices.ContainsFunc(h.view.Members, func(m party.Member) bool { return m.ID == id }) {
 		delay, _ := strconv.Atoi(r.URL.Query().Get("delay"))
 		h.view.Members = append(h.view.Members, party.Member{ID: id, Name: p.Name, Video: true, Sound: true, Volume: 100,
-			Delay: max(0, min(500, delay)), DelayAuto: r.URL.Query().Get("auto") == "1", CanHost: r.URL.Query().Get("canhost") == "1"})
+			Delay: max(0, min(500, delay)), DelayAuto: r.URL.Query().Get("auto") == "1", CanHost: r.URL.Query().Get("canhost") == "1" && !isFriend,
+			Friend: isFriend})
 		if old, ok := h.restore[id]; ok { // a picked-up party: as this TV had it
 			m := &h.view.Members[len(h.view.Members)-1]
 			m.Video, m.Sound, m.Volume, m.Audio, m.Sub = old.Video, old.Sound, old.Volume, old.Audio, old.Sub
@@ -567,6 +574,9 @@ func (s *Server) partyReport(w http.ResponseWriter, r *http.Request) {
 	}
 	if !readJSON(w, r, &req) {
 		return
+	}
+	if fr, ok := friendFrom(r); ok { // a friend's TV speaks only for itself
+		req.Member, req.CanHost = fr.ID, nil
 	}
 	s.pt.mu.Lock()
 	if h := s.pt.host; h != nil && (req.InStep || req.SleepAt != nil) {
@@ -1157,6 +1167,12 @@ func (s *Server) joinParty(hostID string) error {
 	if !ok {
 		return errors.New("that TV isn't linked")
 	}
+	return s.joinWith(p)
+}
+
+// joinWith joins the party hosted at p (a linked TV, or a friend's, through its invite).
+func (s *Server) joinWith(p peers.Peer) error {
+	hostID := p.ID
 	if v, in := s.partyView(); in {
 		if v.HostID == hostID {
 			return nil
@@ -1180,6 +1196,16 @@ func (s *Server) joinParty(hostID string) error {
 	if v.Ended {
 		cancel()
 		return errors.New("that party has ended")
+	}
+	if v.Kind == "web" { // a streaming app: this TV needs it
+		if !slices.Contains(s.Settings.Get().Installed, v.Source) {
+			cancel()
+			name := v.Source
+			if a, ok := s.Catalog.Get(v.Source); ok {
+				name = a.Name
+			}
+			return errors.New("This TV doesn't have " + name + ": add it from the app store and sign in, then join")
+		}
 	}
 	if err := s.followParty(v, p.URL, p.Token); err != nil {
 		cancel()
@@ -1501,6 +1527,9 @@ func (s *Server) forwardToHost(ctx context.Context, path string, body any) error
 	c, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	_, err := s.Peers.Call(c, f.base, f.token, "POST", path, body, nil)
+	if err != nil && strings.HasSuffix(f.base, "/party/f") && strings.Contains(err.Error(), "404") {
+		return errors.New("Friends can pause, play, seek and set their own TV; the host's house does the rest")
+	}
 	return err
 }
 
@@ -1544,6 +1573,9 @@ func (s *Server) partyControlAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if !readJSON(w, r, &req) {
 		return
+	}
+	if fr, ok := friendFrom(r); ok {
+		req.By = fr.Name
 	}
 	s.pt.mu.Lock()
 	if s.pt.host != nil && req.By != "" {
@@ -1973,6 +2005,15 @@ func (s *Server) partySwitch(w http.ResponseWriter, r *http.Request) {
 	var req map[string]any
 	if !readJSON(w, r, &req) {
 		return
+	}
+	if fr, ok := friendFrom(r); ok { // a friend's TV changes only its own picture, sound and language
+		if m, _ := req["member"].(string); m != fr.ID {
+			jsonErr(w, http.StatusForbidden, "Friends can change only their own TV")
+			return
+		}
+		for _, k := range []string{"delay", "delayAuto", "sleep", "sleepEnd"} {
+			delete(req, k)
+		}
 	}
 	if err := s.switchMember(r.Context(), req); err != nil {
 		jsonErr(w, http.StatusConflict, err.Error())

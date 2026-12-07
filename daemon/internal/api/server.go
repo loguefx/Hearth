@@ -120,6 +120,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/pair/accept", s.pairAccept)
 	mux.HandleFunc("GET "+peers.HelloPath, s.peerHello)
 	mux.HandleFunc("GET /party/stream/{key}", s.partyStream) // the key is the password
+	// Friends in other houses (your homelab forwards /party/ here): the invite, and for a
+	// joined friend's TV only what following a party needs (friends.go).
+	mux.HandleFunc("GET /party/hello", s.partyPublicHello)
+	mux.HandleFunc("GET /party/j/{code}", s.partyInvitePage)
+	mux.HandleFunc("POST /party/j/{code}/join", s.partyFriendJoin)
+	mux.HandleFunc("GET /party/f/api/party/feed", s.friendOnly(s.partyFeed))
+	mux.HandleFunc("GET /party/f/api/party/clock", s.friendOnly(s.partyClock))
+	mux.HandleFunc("POST /party/f/api/party/report", s.friendOnly(s.partyReport))
+	mux.HandleFunc("POST /party/f/api/party/control", s.friendOnly(s.partyControlAPI))
+	mux.HandleFunc("POST /party/f/api/party/switch", s.friendOnly(s.partySwitch))
+	mux.HandleFunc("GET /party/f/party/stream/{key}", s.partyStream)
 
 	// Authenticated API.
 	api := http.NewServeMux()
@@ -253,6 +264,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/party/mydelay", s.partyMyDelay) // from the hosting TV
 	api.HandleFunc("POST /api/party/soundcheck", s.partySoundCheck)
 	api.HandleFunc("POST /api/party/move", s.partyMove)
+	api.HandleFunc("POST /api/party/friends", s.partyFriends)
+	api.HandleFunc("POST /api/party/join-link", s.partyJoinLink)
+	api.HandleFunc("POST /api/party/address-test", s.partyAddressTest)
 	api.HandleFunc("POST /api/party/web", s.partyWeb) // streaming pages in a party (extension)
 	api.HandleFunc("POST /api/party/wall", s.partyWall)
 	api.HandleFunc("GET /api/party/find", s.partyFind)

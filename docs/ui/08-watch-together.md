@@ -357,6 +357,19 @@ TV goes back to its own profile when it leaves.
 
 ## Build order
 
+Status 2026-12-07 (later): **step 4 (friends) built** (daemon/internal/api/friends.go).
+Settings → Watch together → Address for friends (your homelab's HTTPS name forwarding
+/party/ to the TV) + Test. The host's phone makes an invite link (and QR); a friend
+pastes it into their own phone remote (Together → Join a friend's party). Reachable
+from outside, all needing the invite: /party/hello, /party/j/<code> (page),
+/party/j/<code>/join (gives the friend's TV a token), and /party/f/api/party/{feed,
+clock,report,control,switch} + /party/f/party/stream/<key> — a friend's TV uses
+"<address>/party/f" as the host's address, so nothing else changes. Friends pause,
+play, seek and set their own TV; never anyone else's, never add TVs, never become the
+host. A new link cuts off the old one. For streaming apps each friend needs the app
+(checked on joining). Checked with two unlinked instances: 0.0 ms apart. **Not checked
+through a real proxy** (your Postern / Cloudflare setup): forward only /party/.
+
 Status 2026-12-07: **step 2 (streaming apps) built.** A party of a streaming app (kind
 `web`: the app and the title's page) opens the same page on every TV; each TV's own
 signed-in app plays it. Pages keep themselves in step (extension `party.js`, 3×/s

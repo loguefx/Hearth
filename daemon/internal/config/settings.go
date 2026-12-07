@@ -79,6 +79,9 @@ type Settings struct {
 	Sources          []string `json:"sources"` // extra catalog URLs
 	MediaDirs        []string `json:"mediaDirs"`
 	Tuners           []string `json:"tuners"` // HDHomeRun addresses added by hand
+	// PartyAddress: where friends reach this TV's Watch together from the internet (your
+	// homelab's HTTPS name for it, e.g. https://party.example.net), "" = not set up.
+	PartyAddress string `json:"partyAddress"`
 	// Channels: Hearth Channels, the Jellyfin library as always-on channels.
 	Channels []ChannelDef `json:"channels"`
 	// SoundDelay: how late this TV's speakers play (ms), set in a Watch together sound

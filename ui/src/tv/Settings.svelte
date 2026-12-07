@@ -662,6 +662,21 @@
           onclick={delayMenu}
         />
         <SettingRow
+          label="Address for friends"
+          value={s.partyAddress || 'Not set'}
+          detail="Friends in other houses join through your homelab: an HTTPS name (e.g. https://party.example.net) that forwards /party/ to this TV. Only invites can use it."
+          onclick={() => editText('Address for friends', s.partyAddress || 'https://', (v) => set({ partyAddress: v.trim() === 'https://' ? '' : v.trim() }), false, 'Forward only /party/ to this TV')}
+        />
+        {#if s.partyAddress}
+          <SettingRow
+            label="Test the address"
+            detail="Asks for this TV through the address, the way a friend's TV would."
+            onclick={async () => {
+              if (await attempt(api.partyAddressTest(), "The address doesn't reach this TV")) toast('Friends can reach this TV', s.partyAddress);
+            }}
+          />
+        {/if}
+        <SettingRow
           label="Music in every room"
           detail="Everything this TV plays — Spotify, AirPlay, music — plays on every linked TV too, in step."
           onclick={async () => {

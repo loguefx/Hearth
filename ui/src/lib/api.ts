@@ -41,6 +41,7 @@ export interface PartyMember {
   sleepEnd?: boolean;
   wallCol?: number;
   wallRow?: number;
+  friend?: boolean;
 }
 export interface PartyTrack {
   id: number;
@@ -128,6 +129,7 @@ export interface Settings {
   artTint: boolean;
   screensaver: number; // minutes, 0 = off
   screensaverStyle: '' | 'fire' | 'fire-sound';
+  partyAddress: string;
   profilesAsk: boolean;
   tmdbSet: boolean;
   overscan: number;
@@ -612,6 +614,9 @@ export const api = {
   channels: () => get<{ channels: ChannelDef[]; connected: boolean; genres?: string[]; series?: { id: string; name: string }[] }>('/api/channels'),
   saveChannels: (channels: ChannelDef[]) => post<ChannelDef[]>('/api/channels', { channels }),
   partyMove: (to: string) => post('/api/party/move', { to }),
+  partyInviteFriends: (fresh = false) => post<{ code: string; link: string; title: string }>('/api/party/friends', { new: fresh }),
+  partyJoinLink: (link: string) => post('/api/party/join-link', { link }),
+  partyAddressTest: () => post('/api/party/address-test'),
   partyWall: (cols: number, rows: number, order: string[] = []) => post('/api/party/wall', { cols, rows, order }),
   fireplace: (on: boolean, everywhere = true) => post('/api/fireplace', { on, everywhere }),
   partyFind: (q: string) => get<QueueItem[]>('/api/party/find?q=' + encodeURIComponent(q)),

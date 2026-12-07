@@ -55,6 +55,8 @@ type Member struct {
 	// SleepAt: its sleep timer turns it off then (unix ms); SleepEnd: at the end of the video.
 	SleepAt  int64 `json:"sleepAt,omitempty"`
 	SleepEnd bool  `json:"sleepEnd,omitempty"`
+	// Friend: a TV from another house (joined with an invite, over the internet).
+	Friend bool `json:"friend,omitempty"`
 	// WallCol / WallRow: this TV's tile when the party is a video wall.
 	WallCol int `json:"wallCol"`
 	WallRow int `json:"wallRow"`
@@ -136,7 +138,7 @@ type QueueItem struct {
 // first among those that can. "" when none can.
 func (v View) Successor(gone string) string {
 	for _, m := range v.Members {
-		if m.ID != gone && m.CanHost {
+		if m.ID != gone && m.CanHost && !m.Friend { // (the party stays in the house)
 			return m.ID
 		}
 	}
