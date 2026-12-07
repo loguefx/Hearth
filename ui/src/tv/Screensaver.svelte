@@ -7,8 +7,22 @@
   import { blur } from '../lib/blurhash';
   import { intercept, onTyping } from '../lib/nav';
   import { ui } from '../lib/store.svelte';
+  import Fireplace from './Fireplace.svelte';
 
   let active = $state(false);
+  let forcedFire = $state(false); // turned on from a phone ("fireplace in every room")
+  const style = $derived(ui.state?.settings.screensaverStyle ?? '');
+  const fire = $derived(forcedFire || style === 'fire' || style === 'fire-sound');
+  $effect(() => {
+    const f = ui.fireplace;
+    if (!f) return;
+    untrack(() => {
+      if (f.on) {
+        forcedFire = true;
+        start();
+      } else if (active) wake();
+    });
+  });
   let pics = $state<Featured[]>([]);
   let n = $state(0);
   let now = $state(new Date());
@@ -55,6 +69,7 @@
   }
   function wake() {
     active = false;
+    forcedFire = false;
     bump();
   }
 
@@ -79,7 +94,9 @@
 
 {#if active}
   <div class="saver" role="presentation">
-    {#if pic}
+    {#if fire}
+      <Fireplace sound={forcedFire || style === 'fire-sound'} />
+    {:else if pic}
       {#key n}
         <img class="art" class:alt={n % 2 === 1} src={pic.backdrop} alt="" use:blur={pic.backdropHash} />
       {/key}
@@ -91,7 +108,7 @@
       <div class="info {corner}">
         <div class="clock">{clock}</div>
         <div class="date">{date}</div>
-        {#if pic}<div class="title">{pic.type === 'Episode' && pic.subtitle ? pic.subtitle.split(' · ')[0] : pic.title}</div>{/if}
+        {#if pic && !fire}<div class="title">{pic.type === 'Episode' && pic.subtitle ? pic.subtitle.split(' · ')[0] : pic.title}</div>{/if}
       </div>
     {/key}
   </div>

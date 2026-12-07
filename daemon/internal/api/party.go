@@ -91,6 +91,7 @@ type follower struct {
 	settle  bool   // corrected something: fine-tune until within a millisecond
 	pushed  string // the party as last sent to the player's overlay
 	seq     int    // which of the party's videos the player has open
+	wall    string // the video-wall tile as last applied
 	smooth  party.Smoother
 	waitRp  bool // last "waiting" we reported
 	ready   bool
@@ -825,7 +826,7 @@ func (s *Server) partyStep(ctx context.Context, f *follower) bool {
 	}
 	if v.Seq != f.seq { // the party moved on to the next video: open it
 		f.seq = v.Seq
-		f.ready, f.synced, f.settle, f.pushed = false, false, false, ""
+		f.ready, f.synced, f.settle, f.pushed, f.wall = false, false, false, "", ""
 		f.mu.Lock()
 		f.switch_ = party.Member{}
 		f.mu.Unlock()
@@ -1048,6 +1049,14 @@ func (s *Server) applySwitches(f *follower, v party.View) {
 		default:
 			_ = s.Player.Command("set_property", "sid", "auto")
 		}
+	}
+	// Video wall: zoom into this TV's tile.
+	if key := fmt.Sprint(v.WallCols, v.WallRows, me.WallCol, me.WallRow); key != f.wall {
+		f.wall = key
+		z, x, y := party.WallView(v.WallCols, v.WallRows, me.WallCol, me.WallRow)
+		_ = s.Player.Command("set_property", "video-zoom", z)
+		_ = s.Player.Command("set_property", "video-pan-x", x)
+		_ = s.Player.Command("set_property", "video-pan-y", y)
 	}
 	if n := len(v.Members); n != f.count {
 		f.count = n
@@ -2445,3 +2454,57 @@ func (s *Server) startRoomSound(h *hostParty) (realSink string, err error) {
 }
 
 const roomSink = "hearth_room"
+
+// --- video wall ---
+
+// partyWall: the TVs side by side (or in a square) show one big picture, each its tile.
+// {cols, rows} with tiles in the order given (default: as they joined); {cols: 0}: off.
+func (s *Server) partyWall(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Cols  int      `json:"cols"`
+		Rows  int      `json:"rows"`
+		Order []string `json:"order,omitempty"` // member ids, left to right then top to bottom
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	s.pt.mu.Lock()
+	h := s.pt.host
+	if h == nil {
+		s.pt.mu.Unlock()
+		if err := s.forwardToHost(r.Context(), "/api/party/wall", req); err != nil {
+			jsonErr(w, http.StatusConflict, err.Error())
+			return
+		}
+		ok(w)
+		return
+	}
+	cols, rows := max(0, min(4, req.Cols)), max(0, min(4, req.Rows))
+	if cols*rows < 2 {
+		cols, rows = 0, 0
+	}
+	h.view.WallCols, h.view.WallRows = cols, rows
+	order := req.Order
+	for _, m := range h.view.Members { // everyone not listed, in joining order
+		if !slices.Contains(order, m.ID) {
+			order = append(order, m.ID)
+		}
+	}
+	for i := range h.view.Members {
+		m := &h.view.Members[i]
+		m.WallCol, m.WallRow = 0, 0
+		if cols > 0 {
+			if n := slices.Index(order, m.ID); n >= 0 && n < cols*rows {
+				m.WallCol, m.WallRow = n%cols, n/cols
+			}
+		}
+	}
+	if cols > 0 {
+		noteLocked(h, fmt.Sprintf("Video wall %d×%d", cols, rows))
+	} else {
+		noteLocked(h, "Video wall off")
+	}
+	s.publishLocked()
+	s.pt.mu.Unlock()
+	ok(w)
+}

@@ -77,6 +77,26 @@
     return t >= 3600 ? `${Math.floor(t / 3600)}:${String(Math.floor(t / 60) % 60).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}` : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
   }
 
+  // --- video wall ---
+  const walls: [number, number, string][] = [
+    [0, 0, 'Off'],
+    [2, 1, '2 side by side'],
+    [3, 1, '3 side by side'],
+    [2, 2, '2 × 2'],
+  ];
+  // Tiles in order (left to right, top to bottom) → member ids.
+  const wallOrder = $derived(
+    p ? [...p.members].sort((a, b) => (a.wallRow ?? 0) - (b.wallRow ?? 0) || (a.wallCol ?? 0) - (b.wallCol ?? 0)).map((m) => m.id) : [],
+  );
+  function moveTile(id: string, by: number) {
+    const o = [...wallOrder];
+    const i = o.indexOf(id);
+    const j = i + by;
+    if (i < 0 || j < 0 || j >= o.length) return;
+    [o[i], o[j]] = [o[j], o[i]];
+    act('', () => api.partyWall(p!.wallCols ?? 0, p!.wallRows ?? 0, o));
+  }
+
   // --- sleep timers ---
   function sleepLabel(m: PartyMember) {
     if (m.sleepEnd) return 'At the end';
@@ -197,6 +217,14 @@
         : 'Link another Hearth TV first (TV Settings → Other TVs).'}
     </p>
   {/if}
+  <section class="card">
+    <p class="title small-title">🔥 Fireplace</p>
+    <p class="dim small">A crackling fire on {info.tvs.length ? 'every TV — the same flames in every room' : 'the TV'}. Any button on a TV puts it out there.</p>
+    <div class="row">
+      <button class="btn" disabled={!!busy} onclick={() => act('fire', () => api.fireplace(true), 'The fire is lit')}>Light it</button>
+      <button class="btn" disabled={!!busy} onclick={() => act('fire', () => api.fireplace(false), 'The fire is out')}>Put it out</button>
+    </div>
+  </section>
   {#if info.tvs.length}
     <section class="card">
       <p class="title small-title">🎵 Music in every room</p>
@@ -323,6 +351,28 @@
         <button class="chip" disabled={!!busy} onclick={() => act('add', () => api.partyAdd(t.id), `Asking ${t.name}…`)}>+ {t.name}</button>
       {/each}
     </div>
+  {/if}
+
+  {#if p.members.length > 1 && p.kind !== 'room' && p.kind !== 'check'}
+    <section class="card">
+      <p class="title small-title">🖼 Video wall</p>
+      <p class="dim small">Put the TVs side by side: each shows its part of one big picture.</p>
+      <div class="chips">
+        {#each walls as [c, r, label]}
+          <button class="chip" class:sel={(p.wallCols ?? 0) === c && (p.wallRows ?? 0) === r} disabled={c * r > p.members.length} onclick={() => act('', () => api.partyWall(c, r, wallOrder))}>{label}</button>
+        {/each}
+      </div>
+      {#if p.wallCols}
+        {#each wallOrder.slice(0, (p.wallCols ?? 0) * (p.wallRows ?? 0)) as id, i (id)}
+          <div class="qrow">
+            <span class="tile">{i + 1}</span>
+            <div class="qtext"><span>{p.members.find((m) => m.id === id)?.name}</span><span class="dim small">{(p.wallRows ?? 1) > 1 ? (i < (p.wallCols ?? 1) ? 'top ' : 'bottom ') : ''}{['left', 'middle', 'right'][(p.wallCols ?? 2) === 2 ? (i % 2) * 2 : i % 3]}</span></div>
+            <button class="mini" disabled={i === 0} onclick={() => moveTile(id, -1)}>←</button>
+            <button class="mini" onclick={() => moveTile(id, 1)}>→</button>
+          </div>
+        {/each}
+      {/if}
+    </section>
   {/if}
 
   {#if textSubs.length}
@@ -537,6 +587,19 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .chip.sel {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .tile {
+    width: 2rem;
+    height: 2rem;
+    display: grid;
+    place-items: center;
+    border-radius: 0.5rem;
+    background: var(--surface-raised);
+    font-weight: 700;
   }
   .mini {
     width: 2.3rem;

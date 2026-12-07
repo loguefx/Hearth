@@ -253,6 +253,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/party/mydelay", s.partyMyDelay) // from the hosting TV
 	api.HandleFunc("POST /api/party/soundcheck", s.partySoundCheck)
 	api.HandleFunc("POST /api/party/move", s.partyMove)
+	api.HandleFunc("POST /api/party/wall", s.partyWall)
 	api.HandleFunc("GET /api/party/find", s.partyFind)
 	api.HandleFunc("POST /api/party/queue", s.partyQueue)
 	api.HandleFunc("POST /api/party/resume", s.partyResume)
@@ -260,6 +261,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/party/subs", s.partySubs)
 	api.HandleFunc("POST /api/party/music", s.partyMusic)
 	api.HandleFunc("GET /api/sleep", s.sleepAPI)
+	api.HandleFunc("POST /api/fireplace", s.fireplaceAPI)
 	api.HandleFunc("POST /api/sleep", s.sleepAPI)
 	api.HandleFunc("POST /api/setup/start", s.setupStart)
 	api.HandleFunc("POST /api/setup/stop", s.setupStop)

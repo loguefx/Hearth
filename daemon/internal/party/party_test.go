@@ -196,3 +196,22 @@ func TestSuccessor(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestWallView(t *testing.T) {
+	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+	if z, x, y := WallView(2, 1, 0, 0); !near(z, 1) || !near(x, 0.25) || !near(y, 0) {
+		t.Fatal("2×1 left", z, x, y)
+	}
+	if _, x, _ := WallView(2, 1, 1, 0); !near(x, -0.25) {
+		t.Fatal("2×1 right", x)
+	}
+	if z, x, y := WallView(2, 2, 1, 0); !near(z, 1) || !near(x, -0.25) || !near(y, 0.25) {
+		t.Fatal("2×2 top right", z, x, y)
+	}
+	if _, x, _ := WallView(3, 1, 1, 0); !near(x, 0) {
+		t.Fatal("3×1 middle", x)
+	}
+	if z, _, _ := WallView(0, 0, 0, 0); z != 0 {
+		t.Fatal("off")
+	}
+}

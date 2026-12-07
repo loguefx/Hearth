@@ -28,6 +28,8 @@ export interface PartyMember {
   inStep?: boolean;
   sleepAt?: number;
   sleepEnd?: boolean;
+  wallCol?: number;
+  wallRow?: number;
 }
 export interface PartyTrack {
   id: number;
@@ -112,6 +114,7 @@ export interface Settings {
   accent: '' | 'blue' | 'violet' | 'rose' | 'amber' | 'green' | 'teal';
   artTint: boolean;
   screensaver: number; // minutes, 0 = off
+  screensaverStyle: '' | 'fire' | 'fire-sound';
   profilesAsk: boolean;
   tmdbSet: boolean;
   overscan: number;
@@ -594,6 +597,8 @@ export const api = {
   partySoundCheck: (tvs: string[] = []) => post<{ party: string; notReached: string[] }>('/api/party/soundcheck', { tvs }),
   partyNow: () => get<{ t: number; party: PartyView }>('/api/party/now'),
   partyMove: (to: string) => post('/api/party/move', { to }),
+  partyWall: (cols: number, rows: number, order: string[] = []) => post('/api/party/wall', { cols, rows, order }),
+  fireplace: (on: boolean, everywhere = true) => post('/api/fireplace', { on, everywhere }),
   partyFind: (q: string) => get<QueueItem[]>('/api/party/find?q=' + encodeURIComponent(q)),
   partyQueue: (action: 'add' | 'remove' | 'top' | 'next', arg: { source?: string; entry?: string }) => post('/api/party/queue', { action, ...arg }),
   partyResume: (id: string) => post<{ party: string; notReached: string[] }>('/api/party/resume', { id }),

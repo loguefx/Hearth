@@ -200,3 +200,29 @@ func (s *Server) setMemberSleep(ctx context.Context, member string, req sleepReq
 	_, err := s.Peers.Call(c, p.URL, p.Token, "POST", "/api/sleep", req, nil)
 	return err
 }
+
+// fireplaceAPI: the fireplace on this TV now (everywhere: on every linked TV too). The
+// flames come from the clock, so every room shows the same fire.
+func (s *Server) fireplaceAPI(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		On         bool `json:"on"`
+		Everywhere bool `json:"everywhere"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.On {
+		s.wakeTV()
+	}
+	s.Bus.Publish("fireplace", map[string]bool{"on": req.On})
+	if req.Everywhere {
+		for _, p := range s.Peers.List() {
+			go func(base, token string) {
+				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+				defer cancel()
+				_, _ = s.Peers.Call(ctx, base, token, "POST", "/api/fireplace", map[string]bool{"on": req.On}, nil)
+			}(p.URL, p.Token)
+		}
+	}
+	ok(w)
+}

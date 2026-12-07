@@ -64,6 +64,8 @@ type Settings struct {
 	Accent       string   `json:"accent"`      // "" (the theme's own) | blue | violet | rose | amber | green | teal
 	ArtTint      bool     `json:"artTint"`     // tint the accent from the artwork in view
 	Screensaver  int      `json:"screensaver"` // minutes idle before it starts; 0 = never
+	// ScreensaverStyle: "" artwork from the library, "fire" a fireplace, "fire-sound" with its crackle.
+	ScreensaverStyle string `json:"screensaverStyle"`
 	ProfilesAsk  bool     `json:"profilesAsk"` // "Who's watching?" when Hearth starts (with 2+ profiles)
 	TMDBKey      string   `json:"tmdbKey"`     // themoviedb.org key: Search finds films and shows on any service
 	TMDBSet      bool     `json:"tmdbSet"`     // (sent to the interface instead of the key)

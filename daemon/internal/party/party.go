@@ -6,6 +6,7 @@
 package party
 
 import (
+	"math"
 	"sort"
 	"time"
 )
@@ -54,6 +55,23 @@ type Member struct {
 	// SleepAt: its sleep timer turns it off then (unix ms); SleepEnd: at the end of the video.
 	SleepAt  int64 `json:"sleepAt,omitempty"`
 	SleepEnd bool  `json:"sleepEnd,omitempty"`
+	// WallCol / WallRow: this TV's tile when the party is a video wall.
+	WallCol int `json:"wallCol"`
+	WallRow int `json:"wallRow"`
+}
+
+// WallView is how a TV shows its tile of a video wall cols×rows: the player's zoom (log2)
+// and pan (fractions of the zoomed picture). The picture is scaled evenly (no stretching):
+// a wall wider than 16:9 shows the middle band of the picture across its TVs.
+func WallView(cols, rows, col, row int) (zoom, panX, panY float64) {
+	if cols < 1 || rows < 1 || cols*rows < 2 {
+		return 0, 0, 0
+	}
+	z := float64(max(cols, rows))
+	zoom = math.Log2(z)
+	panX = -((float64(col) + 0.5) - float64(cols)/2) / z
+	panY = -((float64(row) + 0.5) - float64(rows)/2) / z
+	return
 }
 
 // Track is one soundtrack or subtitle track of the party's video.
