@@ -29,6 +29,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       .catch(() => reply({}));
     return true; // answers later
   }
+  if (msg.type === 'party') {
+    // Watch together: the page's video for the party, the party's timeline back.
+    post('/api/party/web', { ...msg, host })
+      .then((r) => (r.ok ? r.json() : { active: false }))
+      .then(reply)
+      .catch(() => reply({ active: false }));
+    return true; // answers later
+  }
   const paths = { home: '/api/home', ready: '/api/app/ready', alive: '/api/app/alive' };
   post(paths[msg.type] || '/api/watch/report', { ...msg, host }).catch(() => {});
 });

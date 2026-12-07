@@ -357,6 +357,20 @@ TV goes back to its own profile when it leaves.
 
 ## Build order
 
+Status 2026-12-07: **step 2 (streaming apps) built.** A party of a streaming app (kind
+`web`: the app and the title's page) opens the same page on every TV; each TV's own
+signed-in app plays it. Pages keep themselves in step (extension `party.js`, 3×/s
+`POST /api/party/web`: the page's position in, the timeline in this TV's clock + its
+sound delay, volume and mute out): seek over 1 s, pause briefly when ahead, ±5 % speed
+for the rest. Netflix goes through its own player (`nfx.js` in the page; no speed
+changes). The viewer's pause / play / seek on the site go to the party; YouTube, Hulu
+and Peacock ads make the others wait. Checked with two headless browsers, each with the
+extension and its own TV, on a test page: 1–3 ms apart, pause / play / seek from either
+page. **Not checked on the real services** (no accounts here): Netflix's player API and the
+ad detectors are best guesses to confirm on a TV.
+Also: shared queue + next episode, parties to pick up later, video wall, fireplace,
+Hearth Channels (see the commits).
+
 Status 2026-12-06 (evening): also built and checked with two instances —
 - **Seamless room switch** (`POST /api/party/move {to}`, the phone's "Move to" buttons,
   the player menu's "Carry on in …"): the other TV joins, and once it reports it's in

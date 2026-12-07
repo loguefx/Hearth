@@ -53,7 +53,8 @@ export interface PartyView {
   id: string;
   hostId: string;
   hostName: string;
-  kind: 'jellyfin' | 'local' | 'live' | 'check' | 'room';
+  kind: 'jellyfin' | 'local' | 'live' | 'check' | 'room' | 'web';
+  source?: string; // web: the app
   title: string;
   artwork?: string;
   live?: boolean;
@@ -104,6 +105,7 @@ export interface PartyInfo {
   soundDelay: number;
   soundDelayAuto: boolean;
   saved: SavedParty[];
+  app?: string; // a streaming app is open on a title here
 }
 export interface PartySwitch {
   video?: boolean;

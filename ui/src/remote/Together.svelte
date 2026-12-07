@@ -62,6 +62,18 @@
   }
 
   // --- this phone as headphones ---
+  // Streaming apps: every TV streams its own copy, so each counts on the plan.
+  const LIMITS: Record<string, [string, string]> = {
+    netflix: ['Netflix', '2 at once on Standard, 4 on Premium'],
+    hulu: ['Hulu', '2 at once (unlimited with the add-on)'],
+    'youtube-tv': ['YouTube TV', '3 at once'],
+    'disney-plus': ['Disney+', '2 to 4 at once, by plan'],
+    'hbo-max': ['Max', '2 to 4 at once, by plan'],
+    'prime-video': ['Prime Video', '3 at once'],
+    peacock: ['Peacock', '3 at once'],
+    'paramount-plus': ['Paramount+', '3 at once'],
+  };
+
   // --- the queue ---
   let findQ = $state('');
   let found = $state<QueueItemT[]>([]);
@@ -241,6 +253,11 @@
   <section class="card">
     <p class="dim small">{p.kind === 'check' ? 'Sound check' : p.kind === 'room' ? 'Music in every room' : p.hostId === info.me ? 'Hosting on this TV' : `Hosted by ${p.hostName}`}{p.note ? ` · ${p.note}` : ''}</p>
     <p class="title">{p.title}</p>
+    {#if p.kind === 'web'}
+      <p class="dim small">
+        Every TV plays its own copy, signed in to {LIMITS[p.source ?? '']?.[0] ?? 'the app'}{LIMITS[p.source ?? ''] ? ` — it allows ${LIMITS[p.source ?? ''][1]}` : ''}.{p.members.length > 2 && LIMITS[p.source ?? '']?.[1].startsWith('2') ? ' You may be over your plan.' : ''}
+      </p>
+    {/if}
     <div class="row">
       <button class="btn primary" onclick={() => act('', () => api.partyControl('toggle'))}>{p.state.playing ? 'Pause' : 'Play'} for everyone</button>
       {#if p.kind !== 'check' && p.kind !== 'room'}

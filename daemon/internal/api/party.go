@@ -11,6 +11,7 @@ package api
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/binary"
@@ -40,7 +41,8 @@ import (
 
 // partySource is what this TV is playing that a party can be made of.
 type partySource struct {
-	Kind    string // jellyfin | local | live
+	URL     string // web: the title's page in the streaming app
+	Kind    string // jellyfin | local | live | web
 	ID      string // Jellyfin item, file path, channel id
 	Title   string
 	Artwork string
@@ -92,6 +94,9 @@ type follower struct {
 	pushed  string // the party as last sent to the player's overlay
 	seq     int    // which of the party's videos the player has open
 	wall    string // the video-wall tile as last applied
+	web     bool   // a streaming app: its page keeps itself in step (/api/party/web)
+	webSeen time.Time
+	webAd   bool
 	smooth  party.Smoother
 	waitRp  bool // last "waiting" we reported
 	ready   bool
@@ -181,7 +186,20 @@ func randHex(n int) string { return randKey()[:n] }
 
 // partyStart: host what's playing now.
 func (s *Server) partyStart(w http.ResponseWriter, r *http.Request) {
-	v, err := s.hostParty()
+	var req struct {
+		App, URL, Title string // a streaming app's title, given (else: what's playing here)
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	var v party.View
+	var err error
+	if req.App != "" && req.URL != "" {
+		if _, in := s.partyView(); in {
+			s.endParty("")
+		}
+		v, err = s.hostWith(partySource{Kind: "web", ID: req.App, URL: req.URL, Title: cmp.Or(req.Title, req.App)}, 0)
+	} else {
+		v, err = s.hostParty()
+	}
 	if err != nil {
 		jsonErr(w, http.StatusConflict, err.Error())
 		return
@@ -198,7 +216,13 @@ func (s *Server) hostParty() (party.View, error) {
 	s.pt.mu.Unlock()
 	n, playing := s.Player.Now()
 	if src == nil || !playing || n.Title != src.Title {
-		return party.View{}, errors.New("Watch together starts from something playing in Jellyfin, your own files or Live TV")
+		// A streaming app in front, on a title (its page said where): each TV opens it.
+		if m, ok := s.current(); ok && m.Kind == "app" && m.URL != "" {
+			if app, found := s.Catalog.Get(m.AppID); found && (app.Kind == "web" || app.Kind == "leanback") {
+				return s.hostWith(partySource{Kind: "web", ID: m.AppID, URL: m.URL, Title: m.Title}, 0)
+			}
+		}
+		return party.View{}, errors.New("Watch together starts from something playing: Jellyfin, your files, Live TV or a streaming app")
 	}
 	return s.hostWith(*src, n.Position)
 }
@@ -220,6 +244,7 @@ func (s *Server) hostWith(src partySource, pos float64) (party.View, error) {
 	if src.Kind != "local" { // (a file on this TV can't be carried on elsewhere)
 		h.view.Source = src.ID
 	}
+	h.view.URL = src.URL
 	if src.Kind == "jellyfin" {
 		h.view.Server = st.Jellyfin.Server
 	}
@@ -681,6 +706,19 @@ func (s *Server) partyPlay(f *follower) error {
 		base = "http://127.0.0.1:" + s.Port
 	}
 	host := v.HostID == s.Peers.Self()
+	if v.Kind == "web" { // a streaming app: open the title; the page keeps itself in step
+		f.mu.Lock()
+		f.web = true
+		f.mu.Unlock()
+		if host && s.Launcher.Foreground() == v.Source {
+			return nil // (already open here)
+		}
+		if os.Getenv("HEARTH_WEB_TEST") != "" {
+			return nil // (tests open the page themselves)
+		}
+		s.wakeTV()
+		return s.openApp(v.Source, v.URL)
+	}
 	opts := []string{"--cache=yes"}
 	start := 0.0
 	if host && v.Kind == "room" {
@@ -835,6 +873,9 @@ func (s *Server) partyStep(ctx context.Context, f *follower) bool {
 			s.Log.Warn("watch together: couldn't open the next video", "err", err)
 		}
 		return true
+	}
+	if v.Kind == "web" {
+		return s.webStep(f, v)
 	}
 	if !s.Player.Playing() {
 		return true // opening
@@ -1264,7 +1305,7 @@ func (s *Server) partyLost(host peers.Peer) {
 	self := s.Peers.Self()
 	if next == self {
 		s.endParty("")
-		src := partySource{Kind: v.Kind, ID: v.Source, Title: v.Title, Artwork: v.Artwork}
+		src := partySource{Kind: v.Kind, ID: v.Source, URL: v.URL, Title: v.Title, Artwork: v.Artwork}
 		if _, err := s.hostWith(src, pos); err != nil {
 			s.notice("Lost "+host.Name+" — Watch together stopped", err.Error())
 			_ = s.Launcher.Home()
@@ -1439,6 +1480,9 @@ func (s *Server) partyGet(w http.ResponseWriter, r *http.Request) {
 	s.pt.mu.Lock()
 	out["canHost"] = !in && s.pt.now != nil && s.Player.Playing()
 	s.pt.mu.Unlock()
+	if m, ok := s.current(); !in && ok && m.Kind == "app" && m.URL != "" { // a streaming app, on a title
+		out["canHost"], out["app"] = true, m.AppID
+	}
 	out["me"] = s.Peers.Self()
 	out["saved"] = s.savedParties()
 	out["soundDelay"], out["soundDelayAuto"] = s.soundDelay()
@@ -1622,7 +1666,7 @@ func clockText(sec float64) string {
 // canCarryOn: this TV could host the party it's in if the host disappeared.
 func (s *Server) canCarryOn(v party.View) bool {
 	switch v.Kind {
-	case "check":
+	case "check", "web": // (a streaming app: every TV opens it itself)
 		return true
 	case "jellyfin":
 		return s.Jellyfin.Connected() && strings.TrimSuffix(s.Settings.Get().Jellyfin.Server, "/") == strings.TrimSuffix(v.Server, "/")
@@ -2507,4 +2551,98 @@ func (s *Server) partyWall(w http.ResponseWriter, r *http.Request) {
 	s.publishLocked()
 	s.pt.mu.Unlock()
 	ok(w)
+}
+
+// --- streaming apps (Netflix, Hulu, YouTube…) ---
+
+// webStep: the page keeps itself in step; here only the screen switch, and leaving when
+// the app was closed (Back to Home) for a while.
+func (s *Server) webStep(f *follower, v party.View) bool {
+	var me party.Member
+	for _, m := range v.Members {
+		if m.ID == s.Peers.Self() {
+			me = m
+		}
+	}
+	f.mu.Lock()
+	was := f.switch_
+	f.switch_ = me
+	seen := f.webSeen
+	f.mu.Unlock()
+	if me.ID != "" && was.ID != "" && me.Video != was.Video {
+		_ = s.Launcher.Screen(me.Video)
+	}
+	if !seen.IsZero() && time.Since(seen) > 15*time.Second && os.Getenv("HEARTH_WEB_TEST") == "" &&
+		s.Launcher.Foreground() != v.Source {
+		go s.leaveParty() // the app was closed on this TV
+		return false
+	}
+	return true
+}
+
+// partyWeb: a streaming page in a party reports its video and gets the timeline back, in
+// this TV's clock (ms), with this TV's sound delay, volume and mute.
+func (s *Server) partyWeb(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Position *float64 `json:"position"`
+		Paused   bool     `json:"paused"`
+		Waiting  bool     `json:"waiting"`
+		Ad       bool     `json:"ad"`
+		Actions  []struct {
+			Action string  `json:"action"`
+			Pos    float64 `json:"pos"`
+		} `json:"actions"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	s.pt.mu.Lock()
+	f, h := s.pt.follow, s.pt.host
+	s.pt.mu.Unlock()
+	if f == nil {
+		writeJSON(w, map[string]bool{"active": false})
+		return
+	}
+	f.mu.Lock()
+	v, off := f.view, f.offset
+	f.webSeen = time.Now()
+	adWas := f.webAd
+	f.webAd = req.Ad
+	f.mu.Unlock()
+	if v.Kind != "web" {
+		writeJSON(w, map[string]bool{"active": false})
+		return
+	}
+	// The host's own page starts the party's clock where it is.
+	if h != nil && req.Position != nil && !req.Waiting {
+		s.pt.mu.Lock()
+		if h.startPending {
+			h.startPending = false
+			h.view.State = party.State{Playing: !req.Paused, Pos: *req.Position, At: hostNow()}
+			s.publishLocked()
+			v = h.view
+		}
+		s.pt.mu.Unlock()
+	}
+	if req.Ad != adWas { // an ad: the others wait for this TV
+		pos := 0.0
+		if req.Position != nil {
+			pos = *req.Position
+		}
+		s.report(f, req.Ad, pos)
+	}
+	for _, a := range req.Actions {
+		go func(action string, pos float64) { _ = s.partyControl(action, pos) }(a.Action, a.Pos)
+	}
+	var me party.Member
+	for _, m := range v.Members {
+		if m.ID == s.Peers.Self() {
+			me = m
+		}
+	}
+	writeJSON(w, map[string]any{
+		"active": true, "playing": v.State.Playing, "pos": v.State.Pos,
+		"at":    float64(v.State.At-off.Nanoseconds()) / 1e6, // ms, this TV's clock
+		"delay": me.Delay, "live": v.Live, "volume": me.Volume, "muted": me.ID != "" && !me.Sound,
+	})
 }

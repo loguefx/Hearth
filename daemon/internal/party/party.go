@@ -110,6 +110,8 @@ type View struct {
 	// Jellyfin server it's on.
 	Source string `json:"source,omitempty"`
 	Server string `json:"server,omitempty"`
+	// URL: a streaming website's page for the title (kind "web": each TV opens it itself).
+	URL string `json:"url,omitempty"`
 	// Seq changes when the party moves on to another video (the queue): every TV reopens.
 	Seq int `json:"seq,omitempty"`
 	// Queue: what plays next, in order (anyone in the party can add).
