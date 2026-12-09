@@ -25,6 +25,7 @@ type parental struct {
 	wrongAt time.Time
 	warned  string // "profile/day" the 5-minute warning was shown for
 	timesUp bool
+	asleep  bool // last minute's bedtime state (the TV is told when it changes)
 }
 
 var errTimesUp = errors.New("times-up")
@@ -79,6 +80,7 @@ var parentGated = []string{
 	"/api/profiles/remove", "/api/devices/remove", "/api/display", "/api/wifi/connect", "/api/bluetooth",
 	"/api/update/install", "/api/setup/start", "/api/timezone", "/api/peers/link/start", "/api/peers/link/finish",
 	"/api/peers/unlink", "/api/catalog/refresh", "/api/livetv/tuner", "/api/livetv/cancel", "/api/homeassistant", "/api/ir/save",
+	"/api/backup/restore", "/api/system/reset", "/api/install", "/api/shares", "/api/shares/remove", "/api/profiles/erase",
 }
 
 // parentGate refuses gated changes while a kids profile is in use and locked.
@@ -96,7 +98,7 @@ func (s *Server) parentGate(h http.Handler) http.Handler {
 
 // MayWatch: playback is allowed now (not past a kids profile's daily time).
 func (s *Server) MayWatch() error {
-	if p, kid := s.kid(); kid && s.Profiles.Left(p.ID) == 0 {
+	if p, kid := s.kid(); kid && (s.Profiles.Left(p.ID) == 0 || s.Profiles.Asleep(p.ID)) {
 		s.Bus.Publish("timesup", nil)
 		return errTimesUp
 	}
@@ -109,7 +111,7 @@ func (s *Server) appAllowed(id string, name string) error {
 	if !kid {
 		return nil
 	}
-	if s.Profiles.Left(p.ID) == 0 {
+	if s.Profiles.Left(p.ID) == 0 || s.Profiles.Asleep(p.ID) {
 		s.Bus.Publish("timesup", nil)
 		return errTimesUp
 	}
@@ -215,7 +217,11 @@ func (s *Server) parentExtend(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.Profiles.Extend(p.ID, max(5, min(req.Minutes, 240)))
+	if s.Profiles.Asleep(p.ID) {
+		s.Profiles.StayUp(p.ID, time.Duration(max(5, min(req.Minutes, 240)))*time.Minute)
+	} else {
+		s.Profiles.Extend(p.ID, max(5, min(req.Minutes, 240)))
+	}
 	s.par.mu.Lock()
 	s.par.timesUp = false
 	s.par.mu.Unlock()
@@ -237,11 +243,28 @@ func (s *Server) RunKidsClock(ctx context.Context) {
 		case <-t.C:
 		}
 		p, kid := s.kid()
-		if !kid || p.DailyMinutes == 0 || s.Standby() {
+		if !kid || s.Standby() {
 			continue
 		}
-		fg := s.Launcher.Foreground()
-		if !s.Player.Playing() && !s.MusicPlaying() && (fg == "" || fg == "shell") {
+		// Bedtime: a 10-minute warning, then everything stops until morning.
+		if asleep := s.Profiles.Asleep(p.ID); asleep != s.par.asleep {
+			s.par.mu.Lock()
+			s.par.asleep = asleep
+			s.par.mu.Unlock()
+			s.Bus.Publish("profiles", nil)
+		}
+		if p.Bedtime != "" {
+			switch m := profiles.MinutesToBedtime(p.Rules, profiles.Now()); {
+			case m == 10:
+				s.notice("Bedtime in 10 minutes", p.Name+"'s TV time ends at "+p.Bedtime+".")
+			case s.Profiles.Asleep(p.ID) && s.watchingNow():
+				s.Log.Info("kids profile: bedtime")
+				s.TimesUp()
+				s.Bus.Publish("profiles", nil)
+				continue
+			}
+		}
+		if p.DailyMinutes == 0 || !s.watchingNow() {
 			continue
 		}
 		left := s.Profiles.AddMinute(p.ID)
@@ -253,6 +276,12 @@ func (s *Server) RunKidsClock(ctx context.Context) {
 			s.TimesUp()
 		}
 	}
+}
+
+// watchingNow: video or music playing, or an app open.
+func (s *Server) watchingNow() bool {
+	fg := s.Launcher.Foreground()
+	return s.Player.Playing() || s.MusicPlaying() || fg != "" && fg != "shell"
 }
 
 // TimesUp stops what's playing and closes apps; the TV shows "That's all for today".

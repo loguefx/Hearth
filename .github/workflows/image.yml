@@ -1,4 +1,6 @@
-# Every push: build the x86_64 device image and boot it in QEMU (UEFI and legacy BIOS).
+# Every push: build the x86_64 device image and boot it in QEMU (UEFI and legacy BIOS),
+# and build the Raspberry Pi image on an ARM runner (natively, no emulation) and check its
+# boot partition has everything the Pi 3/4/5 firmware needs.
 # Fails unless Hearth answers on its web port and no system service failed while booting,
 # so a broken image never reaches a TV. The serial logs and a picture of the TV screen
 # are kept with the run (Actions → this run → Artifacts).
@@ -56,5 +58,41 @@ jobs:
           path: |
             build/images/serial-*.log
             build/images/screen-*.png
+          if-no-files-found: ignore
+          retention-days: 14
+
+  pi-image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: daemon/go.mod }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: ui/package-lock.json }
+
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Install UI dependencies
+        run: cd ui && npm ci --no-fund --no-audit
+
+      - name: Build the Raspberry Pi image
+        run: mkdir -p build && VERSION=0.0.0-ci.${GITHUB_SHA::7} os/build.sh rpi 2>&1 | tee build/pi-build.log
+
+      - name: Check the boot partition
+        run: |
+          if grep -E '^  MISSING ' build/pi-build.log; then echo "The Pi image is missing boot files"; exit 1; fi
+          grep -E '^  ok ' build/pi-build.log
+          ls -l build/images/
+
+      - name: Keep the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi-build-${{ github.sha }}
+          path: build/pi-build.log
           if-no-files-found: ignore
           retention-days: 14

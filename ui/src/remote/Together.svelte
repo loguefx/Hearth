@@ -4,6 +4,7 @@
   import { onDestroy } from 'svelte';
   import { api, type PartyInfo, type PartyMember, type PartySwitch, type PartyTrack, type QueueItem as QueueItemT } from '../lib/api';
   import { PartyClock, PartyListener, parseVTT } from './partyListen';
+  import { measureClicks, micAvailable } from './micMeasure';
   import qrcode from 'qrcode-generator';
 
   let { note }: { note: (msg: string) => void } = $props();
@@ -56,6 +57,48 @@
   function set(m: PartyMember, patch: PartySwitch) {
     Object.assign(m, patch); // show it straight away
     act('', () => api.partySwitch(m.id, patch));
+  }
+
+  // Measuring each TV's sound with this phone's microphone (sound check; https only).
+  const canMeasure = micAvailable();
+  let measured = $state<Record<string, number>>({});
+  let measuring = $state('');
+  async function measure(m: PartyMember) {
+    if (!p) return;
+    measuring = m.id;
+    // Only this TV clicks while it's measured, so the next room doesn't confuse it.
+    const others = p.members.filter((x) => x.id !== m.id && x.sound);
+    const clock = new PartyClock();
+    try {
+      await Promise.all(others.map((x) => api.partySwitch(x.id, { sound: false })));
+      if (!m.sound) await api.partySwitch(m.id, { sound: true });
+      await clock.start();
+      await new Promise((r) => setTimeout(r, 800)); // the muting reaches the TVs
+      const r = await measureClicks(clock, 5);
+      measured = { ...measured, [m.id]: r.lateMs };
+      note(`${m.name}: ${r.clicks} clicks heard${r.spread > 40 ? ' (echoey room: measure again closer)' : ''}`);
+    } catch (e) {
+      note((e as Error).message);
+    } finally {
+      clock.stop();
+      await Promise.all(others.map((x) => api.partySwitch(x.id, { sound: true }).catch(() => {})));
+      measuring = '';
+      load();
+    }
+  }
+  /** Moves every measured TV's delay so all of them click at the same moment. */
+  function lineUp() {
+    if (!p) return;
+    const ids = Object.keys(measured).filter((id) => p!.members.some((m) => m.id === id));
+    if (ids.length < 2) return note('Measure at least two TVs');
+    const base = Math.min(...ids.map((id) => measured[id]));
+    for (const id of ids) {
+      const m = p.members.find((x) => x.id === id)!;
+      const by = measured[id] - base;
+      if (by) set(m, { delay: Math.max(0, Math.min(500, m.delay + by)), delayAuto: false });
+    }
+    measured = {};
+    note('Lined up. Measure again to check.');
   }
 
   function delayBy(m: PartyMember, by: number) {
@@ -278,7 +321,8 @@
     </section>
     <section class="card">
       <p class="title small-title">Line up the sound</p>
-      <p class="dim small">Every TV plays the same click each second. Change each TV's sound delay here until the clicks sound like one.</p>
+      <p class="dim small">Every TV plays the same click each second. Change each TV's sound delay here until the clicks sound like one{canMeasure ? ', or let this phone measure each TV' : ''}.</p>
+      {#if !canMeasure}<p class="dim small">To measure with this phone's microphone, open the remote at the TV's https address (Settings → Remotes → Secure address).</p>{/if}
       <button class="btn wide" disabled={!!busy} onclick={() => act('check', () => api.partySoundCheck(), 'Sound check started')}>Start the sound check</button>
     </section>
   {/if}
@@ -330,6 +374,12 @@
     </section>
   {/if}
 
+  {#if p.kind === 'check' && canMeasure}
+    <section class="card">
+      <p class="dim small">Stand next to each TV in turn and tap its Measure button: only that TV clicks while it's measured. Then line them up.</p>
+      <button class="btn primary wide" disabled={Object.keys(measured).length < 2 || !!measuring} onclick={lineUp}>Line up the {Object.keys(measured).length || ''} measured TVs</button>
+    </section>
+  {/if}
   {#each p.members as m (m.id)}
     <section class="card tv">
       <p class="title small-title">
@@ -377,6 +427,11 @@
         </span>
       </div>
       <button class="link" onclick={() => set(m, { delayAuto: true })} disabled={m.delayAuto}>{m.delayAuto ? 'Automatic (from the TV)' : 'Back to automatic'}</button>
+      {#if p.kind === 'check' && canMeasure}
+        <button class="btn wide" disabled={!!measuring} onclick={() => measure(m)}>
+          {measuring === m.id ? 'Listening…' : measured[m.id] !== undefined ? `Measured: ${measured[m.id]} ms · again` : 'Measure with this phone (stand near this TV)'}
+        </button>
+      {/if}
       <label class="line">
         <span>Sleep timer</span>
         <select value={m.sleepEnd ? 'end' : ''} onchange={(e) => setSleep(m, (e.target as HTMLSelectElement).value)}>

@@ -57,18 +57,40 @@ Settings is a two-pane layout: categories on the left and options on the right.
 
 | Category | Contents |
 |---|---|
-| Display | Resolution, frame-rate matching, HDR, overscan, theme, reduce motion |
-| Sound | Output (HDMI/optical/Bluetooth), passthrough (AC3/DTS/Atmos), volume leveling |
+| Profiles | People in the home, kids profiles (apps, ratings, daily watching time, bedtime), parent PIN, erase one person's data |
+| Display | Resolution, frame-rate matching, HDR, fit to screen, theme, accent, screensaver, reduce motion |
+| Sound | Output (HDMI/optical/Bluetooth), surround passthrough, volume |
+| Accessibility | Text size (large / larger), high contrast, spoken feedback (espeak-ng reads what's focused and messages), reduce motion; subtitles: always on, size, style (outline / dark band / yellow) for Hearth's player |
 | Network | Wi-Fi, Ethernet, IP info |
-| Casting | YouTube / AirPlay / DLNA / Jellyfin toggles, guest policy (Ask/Allow/Block), TV name |
+| Casting | YouTube / AirPlay / DLNA / Jellyfin / Spotify toggles, guest policy (Ask/Allow/Block) |
 | HDMI-CEC | See below |
-| Remotes | TV remote status, paired phones, phone remote QR code, Bluetooth remotes/gamepads |
-| Media | Jellyfin sign-in, media folders, player |
-| Apps | Installed apps, storage used, store sources |
-| Privacy | Clear watch history, per-app data reset, analytics: **none collected** (stated plainly) |
-| Updates | Check / install, install automatically (default on), channel (stable/beta), current version. See [../updates.md](../updates.md) |
-| System | Time zone (set automatically from the first paired phone), install to internal disk, restart, power off, run setup again, factory reset |
-| About | Device, hardware tier (★★★), what decodes in hardware, version |
+| Remotes | Phone remote QR code, **secure address** (https through the homelab: phones get the microphone), paired phones, TV remote, IR remotes |
+| Media | Jellyfin sign-in, media folders, **network folders** (SMB / NFS, read-only), player |
+| Apps | Store, store sources, apps kept running |
+| Privacy | TMDB key, country, watch history per app, analytics: **none collected**; **what this TV keeps** (with sizes) and **what it connects to** (worked out from the settings in use) |
+| Updates | Check / install, install automatically (default on), channel (stable/beta), current version, system updates (A/B). See [../updates.md](../updates.md) |
+| System | Sleep, sleep with the TV / when idle, deep sleep, **power use this week**, time zone, **install on this device**, restart, power off, run setup again, back up settings (phone), **erase and reset** |
+| About | Device, hardware tier (★★★), what decodes in hardware, diagnostics, version |
+| Hardware check | What only a real TV can show (picture, sound, surround, video decoding, HDR, CEC, network, Bluetooth, Widevine, phone remote): Hearth fills in what it can tell, you answer the rest; answers go into the diagnostics download |
+
+### Backup, reset and install
+
+- **Backup** (phone remote → Apps → Download a backup): one JSON file with settings,
+  profiles and the parent PIN (hashed), Continue watching, learned IR remotes and saved
+  parties. Not in it: sign-ins (Jellyfin tokens, web app cookies), paired phones, linked TVs,
+  Wi-Fi passwords, Bluetooth pairings. **Restore** from the same tab, or from the first step
+  of phone setup on a new box; settings that belong to the box and its TV (screen mode, fit
+  to screen, sound delay, CEC device) stay as they are.
+- **Erase and reset** (System, parent PIN in a kids profile): erases Hearth's data, the
+  hearth user's home (web app data, Flathub apps), Wi-Fi networks and Bluetooth pairings,
+  then restarts into first-time setup. The system and its update slots stay. Without a
+  working screen or remote: put a file named `hearth-reset` (any extension) on the drive's
+  `HEARTHBOOT` partition from any computer; Hearth erases itself on the next start.
+- **Install on this device** (System, when running from a USB stick or SD card): copies
+  Hearth onto an internal drive (SSD, NVMe, eMMC; a USB SSD on a Pi), keeping everything.
+  The stick's boot area is copied as it is, slot A gets the running system and your data,
+  and the drive's first start lays out slot B and the data partition like a fresh flash.
+  When it's done: power off, remove the stick, power on. Needs 16 GB or more.
 
 ## HDMI-CEC
 

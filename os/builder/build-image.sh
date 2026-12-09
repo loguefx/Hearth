@@ -25,7 +25,8 @@ COMMON=(
   pipewire pipewire-pulse wireplumber libspa-0.2-bluetooth bluez shairport-sync libpulse0 pulseaudio-utils
   fonts-noto-core fonts-noto-color-emoji fonts-inter
   libgl1-mesa-dri mesa-va-drivers
-  unattended-upgrades cloud-guest-utils e2fsprogs zram-tools initramfs-tools rsync
+  unattended-upgrades cloud-guest-utils e2fsprogs zram-tools initramfs-tools rsync fdisk
+  cifs-utils nfs-common espeak-ng
 )
 
 case $TARGET in
@@ -122,7 +123,7 @@ systemctl set-default graphical.target
 # Boot screen: Hearth's logo from the bootloader until the TV interface is up.
 plymouth-set-default-theme hearth
 update-initramfs -u -k all
-systemctl enable bluetooth.service hearth-wakeup.service
+systemctl enable bluetooth.service hearth-wakeup.service hearth-reset-check.service
 # AirPlay: hearthd runs shairport-sync itself, inside the TV's sound session.
 systemctl mask shairport-sync.service
 systemctl mask getty@tty1.service

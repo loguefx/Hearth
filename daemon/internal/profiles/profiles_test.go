@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"hearth/internal/config"
 )
@@ -137,5 +138,51 @@ func TestRatings(t *testing.T) {
 	}
 	if JellyfinRating(0) != "" || JellyfinRating(9) != "TV-Y7" || JellyfinRating(13) != "PG-13" {
 		t.Error("jellyfin ratings")
+	}
+}
+
+func TestBedtime(t *testing.T) {
+	at := func(hm string) time.Time {
+		tt, _ := time.Parse("15:04", hm)
+		return time.Date(2026, 12, 9, tt.Hour(), tt.Minute(), 0, 0, time.Local)
+	}
+	r := Rules{Kids: true, Bedtime: "20:00", WakeUp: "07:00"}
+	for hm, want := range map[string]bool{"19:59": false, "20:00": true, "23:30": true, "03:00": true, "06:59": true, "07:00": false, "12:00": false} {
+		if InBedtime(r, at(hm)) != want {
+			t.Errorf("%s: want %v", hm, want)
+		}
+	}
+	nap := Rules{Kids: true, Bedtime: "13:00", WakeUp: "15:00"}
+	if !InBedtime(nap, at("14:00")) || InBedtime(nap, at("16:00")) {
+		t.Error("daytime window")
+	}
+	if InBedtime(Rules{Bedtime: "20:00", WakeUp: "07:00"}, at("21:00")) {
+		t.Error("not a kids profile")
+	}
+	if m := MinutesToBedtime(r, at("19:50")); m != 10 {
+		t.Errorf("minutes to bedtime = %d", m)
+	}
+
+	s := Open(t.TempDir())
+	kid, _ := s.Add("Mia", "")
+	if err := s.SetRules(kid.ID, Rules{Kids: true, Bedtime: "8pm"}); err == nil {
+		t.Error("bad bedtime accepted")
+	}
+	_ = s.SetRules(kid.ID, Rules{Kids: true, Bedtime: "20:00"})
+	if p, _ := s.Get(kid.ID); p.WakeUp != "07:00" {
+		t.Errorf("default wake-up = %q", p.WakeUp)
+	}
+	Now = func() time.Time { return at("21:00") }
+	defer func() { Now = time.Now }()
+	if !s.Asleep(kid.ID) {
+		t.Error("should be asleep at 21:00")
+	}
+	s.StayUp(kid.ID, 30*time.Minute)
+	if s.Asleep(kid.ID) {
+		t.Error("staying up")
+	}
+	Now = func() time.Time { return at("21:31") }
+	if !s.Asleep(kid.ID) {
+		t.Error("stay-up should have ended")
 	}
 }

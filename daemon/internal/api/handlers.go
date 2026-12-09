@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hearth/internal/flatpak"
 	"hearth/internal/profiles"
+	"hearth/internal/speech"
 	"hearth/internal/tmdb"
 	"net/http"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -51,6 +53,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		"cec":          s.CEC.Status(),
 		"browser":      map[string]any{"name": browser, "chromium": chromium},
 		"mpv":          player.Available(),
+		"voice":        speech.Available(),
 		"remoteUrl":    s.remoteURL(),
 		"profile":      s.currentProfile(),
 		"parentPIN":    s.Profiles.HasPIN(),
@@ -60,6 +63,11 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) remoteURL() string {
+	// A secure address through the homelab (https://tv.home.example.net): phones get the
+	// microphone features (voice search, measuring sound delays) only on https pages.
+	if a := strings.TrimRight(s.Settings.Get().RemoteAddress, "/"); a != "" {
+		return a + "/remote"
+	}
 	info := sysinfo.Get()
 	port := ""
 	if s.Port != "80" {
@@ -69,6 +77,41 @@ func (s *Server) remoteURL() string {
 		return "http://" + info.Addresses[0] + port + "/remote"
 	}
 	return "http://" + info.Hostname + ".local" + port + "/remote"
+}
+
+// viaHTTPS: the phone reached Hearth over https (through the homelab's proxy).
+func viaHTTPS(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+// rateLimit allows n events per window (pairing: each start shows a new code on the TV,
+// so unlimited starts would let someone guess codes).
+type rateLimit struct {
+	mu     sync.Mutex
+	n      int
+	window time.Duration
+	times  []time.Time
+}
+
+func (l *rateLimit) allow() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.n == 0 {
+		l.n, l.window = 12, 10*time.Minute // pairing: plenty for people, too few for guessing
+	}
+	now := time.Now()
+	kept := l.times[:0]
+	for _, t := range l.times {
+		if now.Sub(t) < l.window {
+			kept = append(kept, t)
+		}
+	}
+	l.times = kept
+	if len(l.times) >= l.n {
+		return false
+	}
+	l.times = append(l.times, now)
+	return true
 }
 
 func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
@@ -115,6 +158,12 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if st.MaxRunningApps < 1 || st.MaxRunningApps > 6 {
 			st.MaxRunningApps = 2
+		}
+		st.RemoteAddress = strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(st.RemoteAddress), "/"), "/remote")
+		if a := st.RemoteAddress; a != "" {
+			if u, err := url.Parse(a); err != nil || u.Scheme != "https" || u.Host == "" || u.Path != "" || u.RawQuery != "" {
+				return fmt.Errorf("the secure address should look like https://tv.home.example.net")
+			}
 		}
 		return nil
 	})
@@ -757,7 +806,7 @@ func (s *Server) playJellyfinAt(id string, startAt float64, hasStart bool) error
 }
 
 func (s *Server) playLocal(path string, start float64) error {
-	roots := media.Roots(s.Settings.Get().MediaDirs)
+	roots := s.mediaRoots()
 	if !media.Allowed(roots, path) || !media.IsVideo(path) {
 		return fmt.Errorf("not a playable media file")
 	}
@@ -992,7 +1041,7 @@ func (s *Server) searchOpen(w http.ResponseWriter, r *http.Request) {
 // --- local files ------------------------------------------------------------------
 
 func (s *Server) files(w http.ResponseWriter, r *http.Request) {
-	roots := media.Roots(s.Settings.Get().MediaDirs)
+	roots := s.mediaRoots()
 	p := r.URL.Query().Get("path")
 	if p == "" {
 		writeJSON(w, map[string]any{"path": "", "entries": roots})
@@ -1188,6 +1237,10 @@ func (s *Server) pairStart(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusServiceUnavailable, "the TV screen isn't running")
 		return
 	}
+	if !s.pairLimit.allow() {
+		jsonErr(w, http.StatusTooManyRequests, "too many tries: wait a few minutes")
+		return
+	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = "Phone"
@@ -1218,7 +1271,7 @@ func (s *Server) pairFinish(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: "sb_token", Value: token, Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, MaxAge: 400 * 24 * 3600})
+		SameSite: http.SameSiteStrictMode, MaxAge: 400 * 24 * 3600, Secure: viaHTTPS(r)})
 	s.Bus.Publish("paired", nil)
 	ok(w)
 }
@@ -1435,7 +1488,7 @@ func (s *Server) pairAccept(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: "sb_token", Value: token, Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, MaxAge: 400 * 24 * 3600})
+		SameSite: http.SameSiteStrictMode, MaxAge: 400 * 24 * 3600, Secure: viaHTTPS(r)})
 	s.Bus.Publish("paired", nil)
 	if s.Settings.Get().SetupDone {
 		s.notice(name+" paired", "It can now control this TV.")

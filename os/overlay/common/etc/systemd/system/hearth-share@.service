@@ -1,0 +1,12 @@
+# A network folder for Local Files (Settings → Media → Network folders), read-only.
+[Unit]
+Description=Hearth: network folder %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/hearth/share-mount mount %i
+ExecStop=/usr/lib/hearth/share-mount umount %i
+TimeoutStartSec=45

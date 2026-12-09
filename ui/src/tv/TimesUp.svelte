@@ -15,10 +15,10 @@
       items: [15, 30, 60].map((m) => ({
         label: `${m} minutes`,
         run: () =>
-          askPIN('Parent PIN', `${m} more minutes for ${p.name} today`, async (pin) => {
+          askPIN('Parent PIN', p.asleep ? `${p.name} stays up ${m} more minutes` : `${m} more minutes for ${p.name} today`, async (pin) => {
             await api.parentExtend(m, pin);
             await loadState();
-            toast(`${m} more minutes`, undefined, '⏱');
+            toast(p.asleep ? `${m} more minutes before bed` : `${m} more minutes`, undefined, '⏱');
           }),
       })),
     };
@@ -27,11 +27,16 @@
 
 <div class="tu" data-nav-scope>
   <div class="moon" aria-hidden="true">🌙</div>
-  <h1>That's all for today, {p.name}</h1>
-  <p class="dim">Your watching time is used up. See you tomorrow!</p>
+  {#if p.asleep}
+    <h1>Bedtime, {p.name}</h1>
+    <p class="dim">Sleep well! The TV is back at {p.wakeUp}.</p>
+  {:else}
+    <h1>That's all for today, {p.name}</h1>
+    <p class="dim">Your watching time is used up. See you tomorrow!</p>
+  {/if}
   <div class="actions" data-nav-row>
     <button class="pill primary focusable" data-nav data-nav-id="tu-switch" onclick={() => (ui.picker = true)}>Switch profile</button>
-    <button class="pill focusable" data-nav onclick={more}>More time</button>
+    <button class="pill focusable" data-nav onclick={more}>{p.asleep ? 'Stay up a bit' : 'More time'}</button>
   </div>
 </div>
 

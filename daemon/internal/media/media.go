@@ -21,8 +21,12 @@ type Entry struct {
 	Size int64  `json:"size,omitempty"`
 }
 
-// Roots returns the media folders that exist, plus mounted USB drives under /media and /run/media.
-func Roots(configured []string) []Entry {
+// NetDir is where network folders are mounted (/media/hearth-net/<id>).
+const NetDir = "/media/hearth-net"
+
+// Roots returns the media folders that exist, mounted network folders (extra, already
+// named), plus mounted USB drives under /media and /run/media.
+func Roots(configured []string, extra ...Entry) []Entry {
 	var out []Entry
 	seen := map[string]bool{}
 	add := func(p, name string) {
@@ -37,10 +41,16 @@ func Roots(configured []string) []Entry {
 	for _, p := range configured {
 		add(filepath.Clean(p), filepath.Base(p))
 	}
+	for _, e := range extra {
+		add(e.Path, e.Name)
+	}
 	for _, base := range []string{"/media", "/run/media"} {
 		drives, _ := filepath.Glob(filepath.Join(base, "*", "*"))
 		more, _ := filepath.Glob(filepath.Join(base, "*"))
 		for _, d := range append(more, drives...) {
+			if d == NetDir || strings.HasPrefix(d, NetDir+"/") {
+				continue // network folders are listed by name above, when mounted
+			}
 			add(d, "USB · "+filepath.Base(d))
 		}
 	}

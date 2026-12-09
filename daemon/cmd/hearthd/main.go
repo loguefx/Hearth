@@ -14,6 +14,7 @@ import (
 	"hearth/internal/livetv"
 	"hearth/internal/peers"
 	"hearth/internal/profiles"
+	"hearth/internal/speech"
 	"hearth/internal/tmdb"
 	"io/fs"
 	"log/slog"
@@ -156,19 +157,19 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 		}
 		return srv.MayWatch()
 	}
-	if !dev {
-		play.Args = func() []string {
-			if !settings.Get().Passthrough || srv != nil && srv.PrivateListening() {
-				return nil
-			}
-			_, codecs := audio.Receiver()
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			if list := audio.PreparePassthrough(ctx, codecs); list != "" {
-				return []string{"--audio-spdif=" + list}
-			}
-			return nil
+	play.Args = func() []string {
+		st := settings.Get()
+		args := api.SubtitleArgs(st.Accessibility)
+		if dev || !st.Passthrough || srv != nil && srv.PrivateListening() {
+			return args
 		}
+		_, codecs := audio.Receiver()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if list := audio.PreparePassthrough(ctx, codecs); list != "" {
+			args = append(args, "--audio-spdif="+list)
+		}
+		return args
 	}
 	if mode == "sway" {
 		play.HDRHint = func() bool { return settings.Get().Display.HDR }
@@ -215,6 +216,10 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 		Jellyfin: jellyfin.New(settings, version), CEC: cec.New(log),
 		Pairs: pair.Open(filepath.Join(dataDir, "devices.json")), Keyboard: kbd, ExtKey: extKey, ShellKey: shellKey,
 		Profiles: profs, TMDB: tmdb.New(), Peers: peers.Open(dataDir),
+		Speech: &speech.Speaker{
+			Lang: func() string { return settings.Get().Language },
+			Rate: func() int { return settings.Get().Accessibility.SpeakRate },
+		},
 	}
 
 	// Leaving an app for Home pauses its video (Media Session pause key; music keeps going).
@@ -296,6 +301,12 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	}()
 
 	restart := make(chan string, 1)
+	srv.Restart = func() {
+		select {
+		case restart <- "self":
+		default:
+		}
+	}
 	srv.Updater = &update.Updater{
 		Log: log.With("component", "update"), Current: version, Dev: dev, StateDir: dataDir,
 		Feed:     func() string { return settings.Get().Updates.Feed },
@@ -308,6 +319,7 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 	go srv.Updater.Run(ctx)
 	go srv.RunJellyfinRemote(ctx)
 	go srv.RunKidsClock(ctx)
+	go srv.RunPowerLog(ctx)
 	go srv.RunHomeAssistant(ctx)
 	if !dev {
 		go srv.RunIR(ctx)
@@ -425,6 +437,7 @@ func run(log *slog.Logger, dev, lan bool, listen, dataDir, mode, uiDir string, s
 
 	// Screen mode first, so the interface starts at its final size, but never hold up
 	// startup for it: the shell starts when the mode is set or after 3 s, whichever is first.
+	srv.MountShares()
 	displayed := make(chan struct{})
 	go func() { srv.ApplyDisplay(); close(displayed) }()
 	if shell {

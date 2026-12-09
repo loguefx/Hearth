@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import qrcode from 'qrcode-generator';
-  import { api, type ChannelDef, type Profile, type BtDevice, type BtStatus, type DisplayStatus, type SoundOutput, type SoundStatus, type SystemInfo, type ProfileRules } from '../lib/api';
+  import { api, type ChannelDef, type Profile, type BtDevice, type BtStatus, type DisplayStatus, type SoundOutput, type SoundStatus, type SystemInfo, type ProfileRules, type InstallInfo, type InstallDisk, type ShareInfo, type HwItem } from '../lib/api';
   import { focusInitial } from '../lib/nav';
   import { connectJellyfin } from '../lib/jellyfin';
   import { pickZone, tzName, type TZInfo } from '../lib/timezone';
@@ -24,6 +24,7 @@
     { id: 'profiles', label: 'Profiles' },
     { id: 'display', label: 'Display' },
     { id: 'sound', label: 'Sound' },
+    { id: 'access', label: 'Accessibility' },
     { id: 'bluetooth', label: 'Bluetooth' },
     { id: 'network', label: 'Network' },
     { id: 'casting', label: 'Casting' },
@@ -38,6 +39,7 @@
     { id: 'updates', label: 'Updates' },
     { id: 'system', label: 'System' },
     { id: 'about', label: 'About' },
+    { id: 'hwcheck', label: 'Hardware check' },
   ];
 
   const s = $derived(ui.state?.settings);
@@ -48,6 +50,7 @@
     if (current === 'remotes') api.devices().then((d) => (devices = d));
     if (current === 'system' && !tz) api.timezone().then((v) => (tz = v));
     if (current === 'system') api.standbyState().then((v) => (deepSleep = v.deepSleep)).catch(() => {});
+    if (current === 'system') api.powerUse().then((v) => (pwr = v)).catch(() => {});
     if (current === 'sound') api.sound().then((v) => (snd = v)).catch(() => {});
     if (current === 'display' && !disp) api.display().then((v) => (disp = v)).catch(() => {});
     if (current === 'updates' && !slots) api.slots().then((v) => (slots = v)).catch(() => {});
@@ -66,6 +69,16 @@
     addEventListener('keydown', onKey, true);
     return () => removeEventListener('keydown', onKey, true);
   });
+
+  function eraseMenu() {
+    ui.menu = {
+      title: 'Erase everything on this Hearth?',
+      items: [
+        { label: 'Cancel', run: () => {} },
+        { label: 'Erase and reset', danger: true, run: () => void asParent(() => api.factoryReset(), "Couldn't reset") },
+      ],
+    };
+  }
 
   // --- other Hearth TVs in the house ---
   let tvs = $state<Awaited<ReturnType<typeof api.peers>> | null>(null);
@@ -251,12 +264,27 @@
           ? [
               { label: `Apps it can open (${p.apps?.length ?? 0})`, run: () => setTimeout(() => kidsApps(p), 0) },
               { label: `Ratings: ${ageNames[p.maxAge ?? 0] ?? 'Any'}`, run: () => setTimeout(() => pick(`${p.name}: Jellyfin ratings`, [6, 9, 13, 16, 0], p.maxAge ?? 0, (v) => ageNames[v], (v) => rules(p, { maxAge: v })), 0) },
+              { label: `Bedtime: ${p.bedtime ? `${p.bedtime}–${p.wakeUp}` : 'None'}`, run: () => setTimeout(() => bedtimeMenu(p), 0) },
               { label: `Watching time: ${minutesName(p.dailyMinutes ?? 0)}`, run: () => setTimeout(() => pick(`${p.name}: watching time a day`, [0, 30, 60, 90, 120, 180], p.dailyMinutes ?? 0, minutesName, (v) => rules(p, { dailyMinutes: v })), 0) },
             ]
           : [{ label: p.locked ? 'Locked with the parent PIN: On' : 'Lock with the parent PIN', run: () => (pinSet ? rules(p, { locked: !p.locked }) : toast('Set a parent PIN first', 'Settings → Profiles → Parent PIN.')) }]),
         ...(inUse || people.length < 2
           ? []
           : [{ label: 'Remove profile', danger: true, run: async () => { if (await attempt(api.profileRemove(p.id))) toast(`${p.name} removed`, 'Their Continue watching and app sign-ins are deleted.'); } }]),
+        {
+          label: `Erase ${p.name}'s data`,
+          danger: true,
+          run: () =>
+            void setTimeout(() => {
+              ui.menu = {
+                title: `Erase ${p.name}'s Continue watching, app sign-ins and Jellyfin sign-in? The profile stays.`,
+                items: [
+                  { label: 'Cancel', run: () => {} },
+                  { label: 'Erase', danger: true, run: async () => { if (await asParent(() => api.profileErase(p.id), "Couldn't erase")) { toast(`${p.name}'s data is erased`); loadContinue(); await loadState(); } } },
+                ],
+              };
+            }, 50),
+        },
       ],
     };
   }
@@ -269,8 +297,24 @@
   });
   const ageNames: Record<number, string> = { 0: 'Any', 6: 'Little kids (G, TV-Y, TV-G)', 9: 'Kids (up to TV-Y7)', 13: 'Older kids (up to PG-13)', 16: 'Teens (up to TV-14)' };
   const minutesName = (m: number) => (m === 0 ? 'No limit' : m < 60 ? `${m} minutes a day` : `${m / 60} hour${m === 60 ? '' : 's'} a day`.replace('1.5 hours', '1½ hours'));
+  function bedtimeMenu(p: Profile) {
+    const times = ['', '19:00', '19:30', '20:00', '20:30', '21:00', '21:30', '22:00'];
+    ui.menu = {
+      title: `${p.name}: bedtime`,
+      items: times.map((t) => ({
+        label: (t === (p.bedtime ?? '') ? '✓  ' : '') + (t || 'No bedtime'),
+        run: () => {
+          if (!t) return void rules(p, { bedtime: '', wakeUp: '' });
+          setTimeout(() => {
+            const wakes = ['06:00', '06:30', '07:00', '07:30', '08:00'];
+            ui.menu = { title: `${p.name}: TV again from`, items: wakes.map((w) => ({ label: (w === (p.wakeUp || '07:00') ? '✓  ' : '') + w, run: () => void rules(p, { bedtime: t, wakeUp: w }) })) };
+          }, 50);
+        },
+      })),
+    };
+  }
   async function rules(p: Profile, patch: Partial<ProfileRules>) {
-    const next: ProfileRules = { kids: p.kids, locked: p.locked, apps: p.apps ?? [], maxAge: p.maxAge ?? 0, dailyMinutes: p.dailyMinutes ?? 0, ...patch };
+    const next: ProfileRules = { kids: p.kids, locked: p.locked, apps: p.apps ?? [], maxAge: p.maxAge ?? 0, dailyMinutes: p.dailyMinutes ?? 0, bedtime: p.bedtime ?? '', wakeUp: p.wakeUp ?? '', ...patch };
     if (await asParent(() => api.profileRules(p.id, next), "Couldn't change the profile")) {
       ui.profilesRev++;
       await loadState();
@@ -324,6 +368,174 @@
   let ir = $state<{ receivers: { id: string; name: string }[]; learned: number } | null>(null);
 
   let deepSleep = $state(false);
+
+  // Hardware check: what only a real TV can show.
+  let hw = $state<HwItem[] | null>(null);
+  $effect(() => {
+    if (current === 'hwcheck') api.hwCheck().then((r) => (hw = r.items)).catch(() => {});
+  });
+  const hwMark = (it: HwItem) =>
+    it.answer === 'yes' ? '✓ Works' : it.answer === 'no' ? '✗ Problem' : it.auto === 'fail' ? '✗ Not found' : it.auto === 'warn' ? '! Check' : it.ask ? 'To check' : it.auto === 'ok' ? '✓' : '';
+  function testSound() {
+    // A two-note chime through the TV interface's own sound (the same path apps use).
+    const ac = new AudioContext();
+    [660, 880].forEach((f, i) => {
+      const o = ac.createOscillator();
+      const g = ac.createGain();
+      o.frequency.value = f;
+      const t = ac.currentTime + i * 0.45;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.35, t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.8);
+      o.connect(g).connect(ac.destination);
+      o.start(t);
+      o.stop(t + 0.85);
+    });
+    setTimeout(() => ac.close(), 2000);
+  }
+  async function hwAnswer(it: HwItem, a: 'yes' | 'no' | '') {
+    await attempt(api.hwAnswer(it.id, a));
+    hw = (await api.hwCheck()).items;
+    if (a === 'no' && it.note) toast(it.title, it.note);
+  }
+  function hwMenu(it: HwItem) {
+    const tries: Record<string, { label: string; run: () => void }> = {
+      sound: { label: 'Play the test sound', run: testSound },
+      fit: { label: 'Open Fit to screen', run: () => (ui.calibrate = true) },
+      'cec-wake': { label: 'Wake TV', run: () => void cecDo('wake') },
+      remote: { label: 'Open the remote test', run: () => (current = 'cec') },
+      play: { label: 'Open Local Files', run: () => go({ name: 'files' }) },
+      drm: { label: 'Go Home to open an app', run: () => go({ name: 'home' }) },
+    };
+    const t = tries[it.try];
+    ui.menu = {
+      title: it.ask || it.found,
+      items: [
+        ...(t ? [t] : []),
+        ...(it.ask ? [{ label: 'Yes, it works', run: () => void hwAnswer(it, 'yes') }, { label: "No, there's a problem", run: () => void hwAnswer(it, 'no') }] : []),
+        ...(it.answer ? [{ label: 'Clear my answer', run: () => void hwAnswer(it, '') }] : []),
+        ...(it.note ? [{ label: 'What can I do?', run: () => toast(it.title, it.note) }] : []),
+      ],
+    };
+  }
+  let pwr = $state<Awaited<ReturnType<typeof api.powerUse>> | null>(null);
+  const hrs = (h: number) => (h < 1 ? `${Math.round(h * 60)} min` : `${Math.round(h)} h`);
+
+  // Privacy: what this TV keeps and what it sends out, from the real settings.
+  let priv = $state<Awaited<ReturnType<typeof api.privacy>> | null>(null);
+  $effect(() => {
+    void s?.tmdbSet;
+    if (current === 'privacy') api.privacy().then((v) => (priv = v)).catch(() => {});
+  });
+  const mb = (b?: number) => (!b ? '' : b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : `${(b / 1e6).toFixed(b < 1e8 ? 1 : 0)} MB`);
+
+  // Network folders (SMB / NFS) for Local Files.
+  let shares = $state<ShareInfo[]>([]);
+  $effect(() => {
+    if (current === 'media') api.shares().then((r) => (shares = r.shares ?? [])).catch(() => {});
+  });
+  function addShare() {
+    const ask = (kind: 'smb' | 'nfs') =>
+      editText(kind === 'smb' ? 'Server' : 'NFS server', '', (server) => {
+        if (!server.trim()) return;
+        editText(kind === 'smb' ? 'Shared folder' : 'Exported folder', '', (path) => {
+          const finish = (user: string, password: string) =>
+            editText('Name in Local Files', path.split('/').filter(Boolean).pop() ?? 'Network', async (name) => {
+              toast('Opening the folder…');
+              const r = await asParent(() => api.shareAdd({ kind, server, path, user, password, name }), "Couldn't add the folder");
+              if (r) toast(r.mounted ? `${name} is in Local Files` : "Added, but it didn't open", r.error);
+              shares = (await api.shares().catch(() => ({ shares }))).shares ?? [];
+            });
+          if (kind === 'nfs') return finish('', '');
+          editText('User name', '', (user) => {
+            if (!user.trim()) return finish('', '');
+            editText('Password', '', (pw) => finish(user, pw), true);
+          }, false, 'Leave empty if the folder is open to guests. A domain goes first: OFFICE\\sam');
+        }, false, kind === 'smb' ? 'Like Films, or Media/Films' : 'Like /volume1/video');
+      }, false, kind === 'smb' ? 'Its name or address, like nas.local or 192.168.1.20. You can paste \\\\nas\\Films too.' : 'Like nas.local or 192.168.1.20');
+    ui.menu = {
+      title: 'Add a network folder',
+      items: [
+        { label: 'Windows, Mac or NAS share (SMB)', run: () => void setTimeout(() => ask('smb'), 50) },
+        { label: 'NFS export', run: () => void setTimeout(() => ask('nfs'), 50) },
+      ],
+    };
+  }
+  function shareMenu(sh: ShareInfo) {
+    ui.menu = {
+      title: sh.name,
+      items: [
+        ...(!sh.mounted ? [{ label: 'Try again', run: async () => { const r = await attempt(api.shareRetry(sh.id), "Couldn't open it"); if (r) shares = (await api.shares()).shares ?? []; } }] : []),
+        { label: 'Remove', danger: true, run: async () => { if (await asParent(() => api.shareRemove(sh.id))) shares = shares.filter((x) => x.id !== sh.id); } },
+      ],
+    };
+  }
+
+  // Install on this device (from the USB stick / SD card onto an internal drive).
+  let inst = $state<InstallInfo | null>(null);
+  $effect(() => {
+    if (current !== 'system' || ui.state?.mode !== 'sway') return;
+    const load = () => api.diskInstall().then((v) => (inst = v)).catch(() => {});
+    load();
+    const t = setInterval(() => { if (inst?.status.state === 'running') load(); }, 2000);
+    return () => clearInterval(t);
+  });
+  const gb = (b: number) => (b >= 1e12 ? (b / 1e12).toFixed(1) + ' TB' : Math.round(b / 1e9) + ' GB');
+  const installSteps: Record<string, string> = { checking: 'Checking the drive', boot: 'Copying the boot files', partitions: 'Preparing the drive', system: 'Copying the system', data: 'Copying your settings', bootloader: 'Setting up start-up' };
+  const instValue = $derived(
+    !inst ? '' : inst.status.state === 'running' ? `${inst.status.percent}%` : inst.status.state === 'done' ? 'Done' : inst.status.state === 'failed' ? "Didn't finish" : '',
+  );
+  const instDetail = $derived(
+    !inst
+      ? ''
+      : inst.status.state === 'running'
+        ? `${installSteps[inst.status.step] ?? 'Installing'}… Keep watching if you like; don't unplug anything.`
+        : inst.status.state === 'done'
+          ? `Hearth is on ${inst.status.disk}. Turn it off, remove the USB stick or SD card, and turn it on again.`
+          : inst.status.state === 'failed'
+            ? `${inst.status.error || 'Something went wrong'}. Nothing on the USB stick was changed.`
+            : !inst.available
+              ? inst.reason ?? ''
+              : 'Copy Hearth onto a drive inside this device, with everything set up as it is now. Faster to start and to open apps than a USB stick.',
+  );
+  function installMenu() {
+    if (!inst?.available) return;
+    if (inst.status.state === 'running') return;
+    if (inst.status.state === 'done') {
+      ui.menu = { title: 'Remove the USB stick first', items: [{ label: 'Power off', run: () => void attempt(api.power('poweroff')) }, { label: 'Cancel', run: () => {} }] };
+      return;
+    }
+    const disks = inst.disks ?? [];
+    if (!disks.length) return toast('No other drive found', 'Hearth can go on a drive inside this device (SSD, NVMe or eMMC) or a USB SSD.');
+    ui.menu = {
+      title: 'Install Hearth on',
+      items: disks.map((d) => ({
+        label: `${d.name} · ${gb(d.size)}${d.tooSmall ? ' · too small' : ''}`,
+        run: () => {
+          if (d.tooSmall) return toast('That drive is too small', 'Hearth needs 16 GB or more.');
+          setTimeout(() => confirmInstall(d), 50);
+        },
+      })),
+    };
+  }
+  function confirmInstall(d: InstallDisk) {
+    const has = d.parts?.length ? ` It has ${d.parts.join(', ')} on it.` : '';
+    ui.menu = {
+      title: `Erase ${d.name} (${gb(d.size)})?${has} Everything on it will be lost.`,
+      items: [
+        { label: 'Cancel', run: () => {} },
+        {
+          label: 'Erase it and install Hearth',
+          danger: true,
+          run: async () => {
+            if (await asParent(() => api.diskInstallStart(d.path), "Couldn't start installing")) {
+              inst = await api.diskInstall().catch(() => inst);
+            }
+          },
+        },
+      ],
+    };
+  }
   /** A pick-one menu for numeric settings (✓ on the current choice). */
   function pick(title: string, options: number[], cur: number, label: (v: number) => string, run: (v: number) => void) {
     ui.menu = { title, items: options.map((v) => ({ label: (v === cur ? '✓  ' : '') + label(v), run: () => run(v) })) };
@@ -563,7 +775,7 @@
           <SettingRow
             navId={i === 0 ? 'first-profiles' : 'prof-' + p.id}
             label={p.name + (p.id === ui.state.profile.id ? ' (watching now)' : '')}
-            detail={(p.kids ? `Kids · ${p.apps?.length ?? 0} apps · ${ageNames[p.maxAge ?? 0]}${p.allowed ? ` · ${Math.max(0, p.allowed - p.usedToday)} min left today` : ''} · ` : p.locked && pinSet ? '🔒 Locked · ' : '') + (p.jellyfinUser ? `Jellyfin: ${p.jellyfinUser}` : 'No Jellyfin sign-in linked')}
+            detail={(p.kids ? `Kids · ${p.apps?.length ?? 0} apps · ${ageNames[p.maxAge ?? 0]}${p.allowed ? ` · ${Math.max(0, p.allowed - p.usedToday)} min left today` : ''}${p.bedtime ? ` · bed ${p.bedtime}` : ''} · ` : p.locked && pinSet ? '🔒 Locked · ' : '') + (p.jellyfinUser ? `Jellyfin: ${p.jellyfinUser}` : 'No Jellyfin sign-in linked')}
             value={colorNames[p.color] ?? ''}
             onclick={() => profileMenu(p)}
           />
@@ -614,6 +826,27 @@
           onclick={() => set({ passthrough: !s.passthrough })}
         />
         <SettingRow label="Volume buttons control" value={s.cec.volumeViaTV ? 'TV / receiver (CEC)' : 'This device'} detail="Which volume the remote's volume buttons change." onclick={() => setCEC({ volumeViaTV: !s.cec.volumeViaTV })} />
+
+      {:else if current === 'access'}
+        {@const a = s.accessibility}
+        {@const setA = (p: Partial<typeof a>) => set({ accessibility: { ...a, ...p } })}
+        <SettingRow navId="first-access" label="Text size" value={{ '': 'Normal', large: 'Large', larger: 'Larger' }[a.textSize]} detail="Makes text and everything with it bigger. Fewer tiles fit on a row." onclick={() => setA({ textSize: a.textSize === '' ? 'large' : a.textSize === 'large' ? 'larger' : '' })} />
+        <SettingRow label="High contrast" detail="White on black with a thick yellow highlight, and no dimmed text." toggle={a.highContrast} onclick={() => setA({ highContrast: !a.highContrast })} />
+        <SettingRow
+          label="Spoken feedback"
+          detail={ui.state.voice ? 'Reads out what you move to and messages on screen. Streaming apps are their own websites and aren\'t read.' : 'Needs a voice (espeak-ng), which this system doesn\'t have.'}
+          toggle={a.speak}
+          disabled={!ui.state.voice && !a.speak}
+          onclick={() => setA({ speak: !a.speak })}
+        />
+        {#if a.speak}
+          <SettingRow label="Speaking rate" value={{ 130: 'Slow', 0: 'Normal', 170: 'Normal', 220: 'Fast', 280: 'Very fast' }[a.speakRate] ?? 'Normal'} onclick={() => setA({ speakRate: a.speakRate === 130 ? 0 : !a.speakRate || a.speakRate === 170 ? 220 : a.speakRate === 220 ? 280 : 130 })} />
+        {/if}
+        <SettingRow label="Reduce motion" detail="Simple fades instead of zooms and slides." toggle={s.reduceMotion} onclick={() => set({ reduceMotion: !s.reduceMotion })} />
+        <p class="st-title section-gap">Subtitles</p>
+        <SettingRow label="Always show subtitles" detail="Turns subtitles on whenever a video has them, even in your language." toggle={a.subAlways} onclick={() => setA({ subAlways: !a.subAlways })} />
+        <SettingRow label="Subtitle size" value={`${a.subSize || 100}%`} onclick={() => pick('Subtitle size', [75, 100, 125, 150, 200], a.subSize || 100, (v) => `${v}%`, (v) => setA({ subSize: v === 100 ? 0 : v }))} />
+        <SettingRow label="Subtitle style" value={{ '': 'White with outline', box: 'On a dark band', yellow: 'Yellow' }[a.subStyle]} detail="For Jellyfin, your files, Live TV and Channels. Streaming apps have their own subtitle settings." onclick={() => setA({ subStyle: a.subStyle === '' ? 'box' : a.subStyle === 'box' ? 'yellow' : '' })} />
 
       {:else if current === 'bluetooth'}
         {#if !bt}
@@ -784,6 +1017,18 @@
           </div>
         </div>
         <SettingRow navId="first-remotes" label="TV remote (HDMI-CEC)" value={cec?.available ? 'Connected' : 'Not available'} onclick={() => (current = 'cec')} />
+        <SettingRow
+          label="Secure address"
+          value={s.remoteAddress ? new URL(s.remoteAddress).host : 'Not set'}
+          detail="An https address for this TV from your homelab (e.g. https://tv.home.example.net, pointing at this TV). Phones opened there can use the microphone: voice search and measuring sound delays. Keep it on your home network only."
+          onclick={() =>
+            editText('Secure address for the phone remote', s.remoteAddress || 'https://', async (v) => {
+              const a = v.trim().replace(/\/+$/, '').replace(/\/remote$/, '');
+              if (a && !/^https:\/\/[^/\s]+$/.test(a)) return toast('That should look like https://tv.home.example.net');
+              await set({ remoteAddress: a === 'https:' ? '' : a });
+              await loadState();
+            }, false, 'Leave empty to use the plain address. Phones pair again at the new address.')}
+        />
         {#each devices as d}
           <SettingRow label={d.name} detail={'Paired phone · last used ' + new Date(d.lastSeen).toLocaleDateString()} value="Remove" onclick={async () => { await api.removeDevice(d.id); devices = await api.devices(); }} />
         {/each}
@@ -801,6 +1046,10 @@
           <SettingRow navId="first-media" label="Connect Jellyfin" detail="Continue watching, search and native full-quality playback from your server." onclick={() => connectJellyfin()} />
         {/if}
         <SettingRow label="Media folders" detail={s.mediaDirs.join(' · ') + ' · plus USB drives'} />
+        {#each shares as sh (sh.id)}
+          <SettingRow label={sh.name} detail={`${sh.kind === 'smb' ? '\\\\' + sh.server + '\\' + sh.path.replaceAll('/', '\\') : sh.server + ':/' + sh.path}${sh.user ? ' · ' + sh.user : ''}${sh.error ? ' · ' + sh.error : ''}`} value={sh.mounted ? 'Connected' : 'Not connected'} onclick={() => shareMenu(sh)} />
+        {/each}
+        <SettingRow label="Add a network folder" detail="Films and shows on a PC, Mac or NAS (SMB or NFS) appear in Local Files, read-only." onclick={addShare} />
         <SettingRow label="Player" value={ui.state.mpv ? 'mpv (hardware decoding)' : 'mpv not installed'} />
 
       {:else if current === 'apps'}
@@ -837,7 +1086,18 @@
           />
         {/each}
         <SettingRow label="Clear watch history" danger onclick={async () => { await attempt(api.clearHistory()); loadContinue(); toast('Watch history cleared'); }} />
-        <SettingRow label="Analytics" value="None collected" detail="Hearth never sends anything about you anywhere." />
+        <SettingRow label="Analytics" value="None collected" detail="Hearth has no tracking, ads or usage reports. Below is everything it keeps and every place it connects to." />
+        {#if priv}
+          <p class="st-title section-gap">What this TV keeps</p>
+          {#each priv.keeps as k}
+            <SettingRow label={k.what} value={mb(k.size)} detail={k.detail} />
+          {/each}
+          <p class="note dim">To erase one person's data, open their profile in Profiles. To erase everything, System → Erase and reset.</p>
+          <p class="st-title section-gap">What it connects to</p>
+          {#each priv.sends as x}
+            <SettingRow label={x.to} value={x.when} detail={x.what + (x.setting ? ` (Settings → ${x.setting})` : '')} />
+          {/each}
+        {/if}
 
       {:else if current === 'updates'}
         <SettingRow
@@ -876,6 +1136,13 @@
         {#if deepSleep}
           <SettingRow label="Deep sleep" detail="Uses almost no power after a while asleep. Waking takes a few seconds; a USB remote or keyboard wakes it." value={s.standby.deepMins ? `After ${s.standby.deepMins} min` : 'Never'} onclick={() => pick('Deep sleep after sleeping for', [10, 30, 60, 0], s.standby.deepMins, (m) => (m ? `${m} minutes` : 'Never'), (m) => set({ standby: { ...s.standby, deepMins: m } }))} />
         {/if}
+        {#if pwr && pwr.week.on + pwr.week.asleep + pwr.week.deep > 0}
+          <SettingRow
+            label="Power use this week"
+            value={`${hrs(pwr.week.on)} on`}
+            detail={`${hrs(pwr.week.on)} on · ${hrs(pwr.week.asleep)} asleep${pwr.deepSleep ? ` · ${hrs(pwr.week.deep)} in deep sleep` : ''}. Asleep, the box is idle with the screen off${pwr.deepSleep ? '; in deep sleep it uses almost nothing' : ''}.`}
+          />
+        {/if}
         <SettingRow
           label="Time zone"
           value={tz ? tzName(tz.zone) : '…'}
@@ -886,6 +1153,17 @@
         <SettingRow label="Restart" disabled={ui.state.dev} onclick={() => attempt(api.power('reboot'))} />
         <SettingRow label="Power off" disabled={ui.state.dev} onclick={() => attempt(api.power('poweroff'))} />
         <SettingRow label="Run setup again" onclick={async () => { await set({ setupDone: false }); await loadState(); }} />
+        {#if ui.state.mode === 'sway' && inst && (inst.available || inst.status.state)}
+          <SettingRow label="Install on this device" value={instValue} detail={instDetail} onclick={installMenu} />
+        {/if}
+        <SettingRow label="Back up settings" detail="On the phone remote: Apps → Download a backup. Restore it there on a new or reset Hearth." />
+        <SettingRow label="Erase and reset" danger disabled={ui.state.dev} detail={ui.state.dev ? 'Off in dev mode.' : 'Erases profiles, settings, sign-ins, Continue watching, Wi-Fi networks and Bluetooth pairings, then starts setup again. Without a working screen: put a file named hearth-reset on the drive\'s HEARTHBOOT partition.'} onclick={eraseMenu} />
+
+      {:else if current === 'hwcheck'}
+        <p class="note dim">Things only a real TV can show. Hearth fills in what it can tell by itself; check the rest by eye and ear. Your answers go into the diagnostics download (phone remote → Apps).</p>
+        {#each hw ?? [] as it, i (it.id)}
+          <SettingRow navId={i === 0 ? 'first-hwcheck' : undefined} label={it.title} value={hwMark(it)} detail={[it.found, it.ask && !it.answer ? it.ask : ''].filter(Boolean).join(' · ')} onclick={() => hwMenu(it)} />
+        {/each}
 
       {:else if current === 'about'}
         <SettingRow navId="first-about" label="Device" value={sys?.model || '…'} onclick={() => api.system().then((v) => (sys = v))} />

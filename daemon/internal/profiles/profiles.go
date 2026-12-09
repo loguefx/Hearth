@@ -43,6 +43,9 @@ type Rules struct {
 	Apps         []string `json:"apps,omitempty"`         // kids: the apps it may open
 	MaxAge       int      `json:"maxAge,omitempty"`       // kids: Jellyfin ratings up to this age (0 = any)
 	DailyMinutes int      `json:"dailyMinutes,omitempty"` // kids: watching time a day (0 = no limit)
+	// Bedtime: from Bedtime until WakeUp ("20:00", "07:00"; local time) nothing plays.
+	Bedtime string `json:"bedtime,omitempty"`
+	WakeUp  string `json:"wakeUp,omitempty"`
 }
 
 // Shared is a profile as the other TVs in the house see it (no sign-ins).
@@ -60,8 +63,9 @@ type Public struct {
 	Color        string `json:"color"`
 	JellyfinUser string `json:"jellyfinUser,omitempty"`
 	Rules
-	UsedToday int `json:"usedToday"` // minutes watched today
-	Allowed   int `json:"allowed"`   // minutes allowed today (with extra time given); 0 = no limit
+	UsedToday int  `json:"usedToday"` // minutes watched today
+	Allowed   int  `json:"allowed"`   // minutes allowed today (with extra time given); 0 = no limit
+	Asleep    bool `json:"asleep"`    // kids: it's bedtime now
 }
 
 type file struct {
@@ -73,6 +77,8 @@ type file struct {
 	// Minutes watched and extra minutes given, per profile, per day ("2026-12-04").
 	Used  map[string]map[string]int `json:"used,omitempty"`
 	Extra map[string]map[string]int `json:"extra,omitempty"`
+	// Staying up: a parent let a kids profile watch past bedtime until then.
+	Late map[string]time.Time `json:"late,omitempty"`
 }
 
 type Store struct {
@@ -136,6 +142,7 @@ func (s *Store) List() []Public {
 		if p.Kids && p.DailyMinutes > 0 {
 			pub.Allowed = p.DailyMinutes + s.f.Extra[p.ID][day]
 		}
+		pub.Asleep = s.asleepLocked(p, Now())
 		out = append(out, pub)
 	}
 	return out
@@ -321,6 +328,70 @@ func (s *Store) Merge(shared []Shared, removed map[string]time.Time) bool {
 // Today is the date the daily limits count by (local time).
 var Today = func() string { return time.Now().Format("2006-01-02") }
 
+// Now is the time used for bedtimes (tests set it).
+var Now = time.Now
+
+// clockMinutes: "20:30" → 1230.
+func clockMinutes(hhmm string) (int, bool) {
+	t, err := time.Parse("15:04", strings.TrimSpace(hhmm))
+	if err != nil {
+		return 0, false
+	}
+	return t.Hour()*60 + t.Minute(), true
+}
+
+// InBedtime: now is between bedtime and wake-up (which may be the next morning).
+func InBedtime(r Rules, now time.Time) bool {
+	if !r.Kids || r.Bedtime == "" {
+		return false
+	}
+	bed, ok1 := clockMinutes(r.Bedtime)
+	wake, ok2 := clockMinutes(r.WakeUp)
+	if !ok1 || !ok2 || bed == wake {
+		return false
+	}
+	m := now.Hour()*60 + now.Minute()
+	if bed < wake {
+		return m >= bed && m < wake
+	}
+	return m >= bed || m < wake
+}
+
+// MinutesToBedtime: minutes from now until bedtime starts (-1 = no bedtime).
+func MinutesToBedtime(r Rules, now time.Time) int {
+	if !r.Kids || r.Bedtime == "" {
+		return -1
+	}
+	bed, ok := clockMinutes(r.Bedtime)
+	if !ok {
+		return -1
+	}
+	return ((bed-(now.Hour()*60+now.Minute()))%1440 + 1440) % 1440
+}
+
+func (s *Store) asleepLocked(p Profile, now time.Time) bool {
+	return InBedtime(p.Rules, now) && !now.Before(s.f.Late[p.ID])
+}
+
+// Asleep: it's bedtime for id now (and no parent let them stay up).
+func (s *Store) Asleep(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.find(id)
+	return i >= 0 && s.asleepLocked(s.f.Profiles[i], Now())
+}
+
+// StayUp lets id watch past bedtime for a while.
+func (s *Store) StayUp(id string, d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.f.Late == nil {
+		s.f.Late = map[string]time.Time{}
+	}
+	s.f.Late[id] = Now().Add(d)
+	s.save()
+}
+
 func hashPIN(salt, pin string) string {
 	h := sha256.Sum256([]byte(salt + pin))
 	return hex.EncodeToString(h[:])
@@ -386,6 +457,16 @@ func (s *Store) SetRules(id string, r Rules) error {
 	}
 	r.MaxAge = max(0, min(r.MaxAge, 18))
 	r.DailyMinutes = max(0, min(r.DailyMinutes, 24*60))
+	if r.Bedtime != "" {
+		if _, ok := clockMinutes(r.Bedtime); !ok {
+			return errors.New("bedtime should look like 20:00")
+		}
+		if _, ok := clockMinutes(r.WakeUp); !ok {
+			r.WakeUp = "07:00"
+		}
+	} else {
+		r.WakeUp = ""
+	}
 	s.f.Profiles[i].Rules = r
 	s.save()
 	return nil

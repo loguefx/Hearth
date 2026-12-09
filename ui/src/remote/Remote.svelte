@@ -282,29 +282,61 @@
     text = '';
   }
 
+  // Downloads a file from the TV and hands it to the phone (share sheet, or Downloads).
+  async function fetchFile(url: string, fallback: string, type: string, title: string) {
+    const res = await fetch(url, { credentials: 'same-origin' });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? fallback;
+    const blob = await res.blob();
+    const file = new File([blob], name, { type });
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title }).catch(() => {});
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      note('Saved to your downloads');
+    }
+  }
+
   let gathering = $state(false);
   async function diagnostics() {
     gathering = true;
     try {
-      const res = await fetch('/api/diagnostics', { credentials: 'same-origin' });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
-      const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'hearth-diagnostics.tar.gz';
-      const blob = await res.blob();
-      const file = new File([blob], name, { type: 'application/gzip' });
-      if (navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'Hearth diagnostics' }).catch(() => {});
-      } else {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = name;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-        note('Saved to your downloads');
-      }
+      await fetchFile('/api/diagnostics', 'hearth-diagnostics.tar.gz', 'application/gzip', 'Hearth diagnostics');
     } catch (e) {
       note("Couldn't get diagnostics: " + (e as Error).message);
     }
     gathering = false;
+  }
+
+  // Backup and restore (settings, profiles, Continue watching, remotes; no sign-ins).
+  let backingUp = $state(false);
+  async function backup() {
+    backingUp = true;
+    try {
+      await fetchFile('/api/backup', 'hearth-backup.json', 'application/json', 'Hearth backup');
+    } catch (e) {
+      note("Couldn't make a backup: " + (e as Error).message);
+    }
+    backingUp = false;
+  }
+  let restoreInput = $state<HTMLInputElement>();
+  async function restore(e: Event) {
+    const f = (e.target as HTMLInputElement).files?.[0];
+    (e.target as HTMLInputElement).value = '';
+    if (!f) return;
+    if (!confirm(`Replace this TV's settings, profiles and Continue watching with the backup "${f.name}"?`)) return;
+    try {
+      const res = await fetch('/api/backup/restore', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: await f.text() });
+      const r = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(r.pin ? 'Enter the parent PIN on the TV first' : r.error || res.statusText);
+      note('Restored. The TV restarts with your settings: sign in to Jellyfin there again.');
+    } catch (err) {
+      note("Couldn't restore: " + (err as Error).message);
+    }
   }
 
   async function castLink() {
@@ -461,6 +493,13 @@
           <h3>Something not working?</h3>
           <p class="dim small">Download the TV's diagnostics (system, settings and logs, without passwords or sign-ins) and send the file to whoever is helping you.</p>
           <button class="btn" onclick={diagnostics} disabled={gathering}>{gathering ? 'Gathering…' : 'Download diagnostics'}</button>
+        </section>
+        <section class="help">
+          <h3>Back up this TV</h3>
+          <p class="dim small">Settings, profiles, Continue watching, learned remotes and saved parties in one file. Restore it on a new or reset Hearth. Sign-ins, Wi-Fi passwords and paired phones aren't in it.</p>
+          <button class="btn" onclick={backup} disabled={backingUp}>{backingUp ? 'Making it…' : 'Download a backup'}</button>
+          <button class="btn" onclick={() => restoreInput?.click()}>Restore a backup…</button>
+          <input type="file" accept=".json,application/json" hidden bind:this={restoreInput} onchange={restore} />
         </section>
       {/if}
     </main>

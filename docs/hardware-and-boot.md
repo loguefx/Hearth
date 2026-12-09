@@ -71,6 +71,21 @@ docker run --rm --privileged -v /dev:/dev -v "$PWD/build/images":/out -e GL=1 \
   PC: extracted from Google's Chrome package on first boot and refreshed weekly).
 - Pi 5 runs the 4K-page kernel (`kernel8.img`) like Pi 3/4: Widevine requires 4K pages.
 
+## Installing onto an internal drive
+
+Running from a USB stick works, but an internal SSD/NVMe/eMMC starts and opens apps
+faster. Settings → System → **Install on this device** copies Hearth onto a drive you pick
+(16 GB or more), keeping every setting and sign-in; then power off, remove the stick and
+power on. On a Raspberry Pi the target is a USB SSD or NVMe HAT; the Pi 4/5's boot order
+must include it (the default on current firmware). Details:
+[ui/05-settings-and-setup.md](ui/05-settings-and-setup.md#backup-reset-and-install).
+
+## Factory reset
+
+Settings → System → **Erase and reset**. With no working screen or remote, put a file
+named `hearth-reset` (`hearth-reset.txt` is fine) on the drive's `HEARTHBOOT` partition
+from any computer: Hearth erases itself on the next start.
+
 ## Updates
 
 See [updates.md](updates.md): Hearth updates itself (signed, with rollback); the OS

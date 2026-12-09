@@ -1,7 +1,7 @@
 // Global UI state, view routing and the live event stream from hearthd.
 import { api, ApiError, type AppInfo, type SpotifyNow, type State, type Tile, type UpdateStatus } from './api';
 import { connectJellyfin } from './jellyfin';
-import { action, focusInitial, setNavSound } from './nav';
+import { action, focusInitial, say, setNavSound, setSpeaker } from './nav';
 
 export type View =
   | { name: 'home' }
@@ -135,6 +135,7 @@ let toastId = 0;
 export function toast(title: string, detail?: string, icon?: string) {
   const t = { id: ++toastId, title, detail, icon };
   ui.toasts.push(t);
+  say(detail ? `${title}. ${detail}` : title);
   setTimeout(() => (ui.toasts = ui.toasts.filter((x) => x.id !== t.id)), 4500);
 }
 
@@ -205,9 +206,13 @@ export function applyLook() {
   html.dataset.accent = s.accent || '';
   // Fit to screen: shrink everything for TVs that crop the edges (overscan).
   html.style.setProperty('--overscan', String((s.overscan ?? 0) / 100));
-  if (!s.artTint) html.style.removeProperty('--accent');
+  if (!s.artTint || s.accessibility?.highContrast) html.style.removeProperty('--accent');
   html.dataset.motion = s.reduceMotion ? 'reduced' : 'full';
   setNavSound(s.navSound);
+  const a = s.accessibility;
+  html.dataset.text = a?.textSize || '';
+  html.dataset.contrast = a?.highContrast ? 'high' : '';
+  setSpeaker(a?.speak ? (t) => void api.speak(t).catch(() => {}) : null);
 }
 
 /** Open an app tile. Built-in apps open their own views. */
@@ -348,7 +353,7 @@ export function connectEvents() {
         break;
       }
       case 'toast':
-        toast(ev.data.title, ev.data.detail);
+        toast(ev.data.title, ev.data.detail, ev.data.icon);
         break;
       case 'ir-scan':
         ui.irScan = { code: ev.data, at: Date.now() };
@@ -439,7 +444,7 @@ export async function refreshAll() {
  */
 export function tintFrom(c: string | [number, number, number] | null | undefined) {
   const html = document.documentElement;
-  if (!ui.state?.settings.artTint) return;
+  if (!ui.state?.settings.artTint || ui.state.settings.accessibility?.highContrast) return;
   let rgb = Array.isArray(c) ? c : null;
   if (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)) rgb = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as [number, number, number];
   if (!rgb) return html.style.removeProperty('--accent');

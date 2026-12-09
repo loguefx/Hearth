@@ -1,0 +1,19 @@
+# Factory reset without a working screen or remote: put a file named "hearth-reset" (any
+# extension, e.g. hearth-reset.txt) on the boot partition (HEARTHBOOT) of the drive from any
+# computer, or add hearth.reset to the kernel command line. Hearth erases itself on the
+# next start, before anything uses the data.
+[Unit]
+Description=Hearth: factory reset at boot (when asked for)
+DefaultDependencies=no
+After=local-fs.target
+Before=hearthd.service hearth-session.service NetworkManager.service bluetooth.service sysinit.target
+ConditionPathExistsGlob=|/boot/efi/hearth-reset*
+ConditionPathExistsGlob=|/boot/firmware/hearth-reset*
+ConditionKernelCommandLine=|hearth.reset
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hearth/factory-reset --boot
+
+[Install]
+WantedBy=sysinit.target

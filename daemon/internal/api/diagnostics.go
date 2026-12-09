@@ -72,6 +72,9 @@ func (s *Server) diagnosticsFiles(ctx context.Context) map[string]string {
 	}
 	b, _ := json.MarshalIndent(info, "", "  ")
 	files := map[string]string{"hearth.json": string(b)}
+	if hw, err := json.MarshalIndent(s.hwItems(ctx), "", "  "); err == nil {
+		files["hardware-check.json"] = string(hw)
+	}
 	cmds := map[string][]string{
 		"journal.txt":          {"journalctl", "-b", "--no-pager", "-o", "short-iso", "-n", "8000"},
 		"journal-previous.txt": {"journalctl", "-b", "-1", "--no-pager", "-o", "short-iso", "-p", "warning", "-n", "2000"},

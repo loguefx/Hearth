@@ -94,6 +94,19 @@
       ondone,
     );
   }
+  // A new or reset box: one backup file brings back settings, profiles and Continue watching.
+  let restoreInput = $state<HTMLInputElement>();
+  async function restoreBackup(e: Event) {
+    const f = (e.target as HTMLInputElement).files?.[0];
+    (e.target as HTMLInputElement).value = '';
+    if (!f) return;
+    run(async () => {
+      const res = await fetch('/api/backup/restore', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: await f.text() });
+      const r = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(r.error || res.statusText);
+      tvName = r.tvName || tvName;
+    }, ondone);
+  }
   const toggle = (id: string) => (picked = picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
 </script>
 
@@ -133,6 +146,9 @@
       {#each suggestions as n}<button class="chip" class:on={name === n} onclick={() => (name = n)}>{n}</button>{/each}
     </div>
     <button class="btn primary" disabled={busy} onclick={saveName}>Next</button>
+    <button class="btn" disabled={busy} onclick={() => restoreInput?.click()}>Restore from a backup instead</button>
+    <input type="file" accept=".json,application/json" hidden bind:this={restoreInput} onchange={restoreBackup} />
+    <p class="dim small">Moving from another Hearth? Phone remote → Apps → Download a backup on the old one, then pick that file here.</p>
   {:else if step === 'apps'}
     <h1>Pick your apps</h1>
     <div class="apps">

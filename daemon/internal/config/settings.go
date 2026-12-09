@@ -65,23 +65,27 @@ type Settings struct {
 	ArtTint     bool   `json:"artTint"`     // tint the accent from the artwork in view
 	Screensaver int    `json:"screensaver"` // minutes idle before it starts; 0 = never
 	// ScreensaverStyle: "" artwork from the library, "fire" a fireplace, "fire-sound" with its crackle.
-	ScreensaverStyle string   `json:"screensaverStyle"`
-	ProfilesAsk      bool     `json:"profilesAsk"` // "Who's watching?" when Hearth starts (with 2+ profiles)
-	TMDBKey          string   `json:"tmdbKey"`     // themoviedb.org key: Search finds films and shows on any service
-	TMDBSet          bool     `json:"tmdbSet"`     // (sent to the interface instead of the key)
-	Region           string   `json:"region"`      // country for "which service has it", e.g. "US"
-	Overscan         int      `json:"overscan"`    // % trimmed from each edge for TVs that crop the picture (0–6)
-	ReduceMotion     bool     `json:"reduceMotion"`
-	NavSound         bool     `json:"navSound"`
-	Passthrough      bool     `json:"passthrough"` // surround formats go to the TV / receiver undecoded
-	Installed        []string `json:"installed"`   // app ids in Home order
-	Hidden           []string `json:"hidden"`
-	Sources          []string `json:"sources"` // extra catalog URLs
-	MediaDirs        []string `json:"mediaDirs"`
-	Tuners           []string `json:"tuners"` // HDHomeRun addresses added by hand
+	ScreensaverStyle string     `json:"screensaverStyle"`
+	ProfilesAsk      bool       `json:"profilesAsk"` // "Who's watching?" when Hearth starts (with 2+ profiles)
+	TMDBKey          string     `json:"tmdbKey"`     // themoviedb.org key: Search finds films and shows on any service
+	TMDBSet          bool       `json:"tmdbSet"`     // (sent to the interface instead of the key)
+	Region           string     `json:"region"`      // country for "which service has it", e.g. "US"
+	Overscan         int        `json:"overscan"`    // % trimmed from each edge for TVs that crop the picture (0–6)
+	ReduceMotion     bool       `json:"reduceMotion"`
+	NavSound         bool       `json:"navSound"`
+	Passthrough      bool       `json:"passthrough"` // surround formats go to the TV / receiver undecoded
+	Installed        []string   `json:"installed"`   // app ids in Home order
+	Hidden           []string   `json:"hidden"`
+	Sources          []string   `json:"sources"` // extra catalog URLs
+	MediaDirs        []string   `json:"mediaDirs"`
+	Shares           []ShareDef `json:"shares"` // network folders (SMB / NFS), read-only
+	Tuners           []string   `json:"tuners"` // HDHomeRun addresses added by hand
 	// PartyAddress: where friends reach this TV's Watch together from the internet (your
 	// homelab's HTTPS name for it, e.g. https://party.example.net), "" = not set up.
 	PartyAddress string `json:"partyAddress"`
+	// RemoteAddress: the phone remote's https address through your homelab (e.g.
+	// https://tv.home.example.net), keep it on your home network; "" = plain http by IP.
+	RemoteAddress string `json:"remoteAddress"`
 	// Channels: Hearth Channels, the Jellyfin library as always-on channels.
 	Channels []ChannelDef `json:"channels"`
 	// FreeTV: free channels broadcasters stream themselves (iptv-org), for this country code
@@ -102,6 +106,30 @@ type Settings struct {
 	Jellyfin       Jellyfin      `json:"jellyfin"`
 	Updates        Updates       `json:"updates"`
 	HomeAssistant  HomeAssistant `json:"homeAssistant"`
+	Accessibility  Accessibility `json:"accessibility"`
+}
+
+// ShareDef: a network folder Local Files shows. Its password (SMB) is kept in a file of
+// its own (shares/<id>.cred), never in the settings.
+type ShareDef struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`   // smb | nfs
+	Server string `json:"server"` // host name or address
+	Path   string `json:"path"`   // SMB share (and folder) or NFS export
+	User   string `json:"user"`   // SMB user name; "" = guest
+}
+
+// Accessibility: easier to see, hear and read.
+type Accessibility struct {
+	TextSize     string `json:"textSize"`     // "" normal | large | larger (everything grows with it)
+	HighContrast bool   `json:"highContrast"` // black and white with a bright yellow focus
+	Speak        bool   `json:"speak"`        // read out what's focused and messages
+	SpeakRate    int    `json:"speakRate"`    // words a minute, 0 = 170
+	// Subtitles in Hearth's player (Jellyfin, files, Live TV, Channels).
+	SubSize   int    `json:"subSize"`   // % of normal, 0 = 100
+	SubStyle  string `json:"subStyle"`  // "" outline | box (on a dark band) | yellow
+	SubAlways bool   `json:"subAlways"` // turn subtitles on whenever a video has them
 }
 
 // HomeAssistant: a webhook Hearth calls when what the TV is doing changes.

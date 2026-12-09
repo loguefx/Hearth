@@ -137,6 +137,16 @@ export interface PartySwitch {
   sleepEnd?: boolean;
 }
 
+export interface Accessibility {
+  textSize: '' | 'large' | 'larger';
+  highContrast: boolean;
+  speak: boolean;
+  speakRate: number;
+  subSize: number;
+  subStyle: '' | 'box' | 'yellow';
+  subAlways: boolean;
+}
+
 export interface Settings {
   setupDone: boolean;
   language: string;
@@ -147,6 +157,7 @@ export interface Settings {
   screensaver: number; // minutes, 0 = off
   screensaverStyle: '' | 'fire' | 'fire-sound';
   partyAddress: string;
+  remoteAddress: string;
   freeTV: string; // country code, '' = off
   lists: { id: string; name: string; url: string; guide?: string }[] | null;
   profilesAsk: boolean;
@@ -156,6 +167,7 @@ export interface Settings {
   display: { mode: string; matchRate: boolean; hdr: boolean };
   passthrough: boolean;
   homeAssistant?: { webhook: string };
+  accessibility: Accessibility;
   region: string;
   reduceMotion: boolean;
   navSound: boolean;
@@ -203,6 +215,7 @@ export interface State {
   cec: CECStatus;
   browser: { name: string; chromium: boolean };
   mpv: boolean;
+  voice: boolean;
   remoteUrl: string;
   running: string[];
   profile: Profile;
@@ -226,8 +239,13 @@ export interface Profile {
   usedToday: number;
   /** Minutes allowed today, with extra time given (0 = no limit). */
   allowed: number;
+  /** Kids: no watching from bedtime until wakeUp ("20:00", "07:00"). */
+  bedtime?: string;
+  wakeUp?: string;
+  /** It's bedtime now. */
+  asleep?: boolean;
 }
-export type ProfileRules = Pick<Profile, 'kids' | 'locked' | 'apps' | 'maxAge' | 'dailyMinutes'>;
+export type ProfileRules = Pick<Profile, 'kids' | 'locked' | 'apps' | 'maxAge' | 'dailyMinutes' | 'bedtime' | 'wakeUp'>;
 
 export interface AppInfo {
   id: string;
@@ -516,6 +534,13 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 const get = <T>(p: string) => req<T>('GET', p);
 const post = <T = { ok: boolean }>(p: string, body: unknown = {}) => req<T>('POST', p, body);
 
+export interface ShareInfo { id: string; name: string; kind: 'smb' | 'nfs'; server: string; path: string; user: string; mounted: boolean; error?: string }
+export interface UpdateNews { app?: { version: string; from: string; notes: string; at: string; rolledBack?: boolean }; system?: string }
+export interface HwItem { id: string; title: string; auto: '' | 'ok' | 'warn' | 'fail'; found: string; ask: string; try: string; answer: '' | 'yes' | 'no'; note: string }
+export interface InstallDisk { path: string; name: string; size: number; kind: string; parts: string[] | null; tooSmall: boolean; removable: boolean }
+export interface InstallStatus { state: '' | 'running' | 'done' | 'failed'; step: string; percent: number; disk: string; error: string }
+export interface InstallInfo { available: boolean; reason?: string; source?: string; disks?: InstallDisk[]; status: InstallStatus }
+
 export const api = {
   state: () => get<State>('/api/state'),
   settings: (patch: Partial<Settings> | Record<string, unknown>) => post<Settings>('/api/settings', patch),
@@ -553,6 +578,22 @@ export const api = {
   cecAction: (action: 'wake' | 'standby' | 'rescan') => post<CECStatus>('/api/cec/action', { action }),
   system: () => get<SystemInfo>('/api/system'),
   power: (action: 'reboot' | 'poweroff') => post('/api/system/power', { action }),
+  factoryReset: () => post('/api/system/reset', { confirm: 'erase' }),
+  shares: () => get<{ shares: ShareInfo[] | null; canMount: boolean }>('/api/shares'),
+  shareAdd: (sh: { name: string; kind: 'smb' | 'nfs'; server: string; path: string; user: string; password: string }) =>
+    post<{ mounted: boolean; error?: string }>('/api/shares', sh),
+  shareRemove: (id: string) => post('/api/shares/remove', { id }),
+  shareRetry: (id: string) => post('/api/shares/retry', { id }),
+  privacy: () => get<{ keeps: { what: string; detail: string; size?: number }[]; sends: { to: string; what: string; when: string; setting?: string }[] }>('/api/privacy'),
+  profileErase: (id: string) => post('/api/profiles/erase', { id }),
+  powerUse: () => get<{ week: { on: number; asleep: number; deep: number }; deepSleep: boolean }>('/api/power'),
+  hwCheck: () => get<{ items: HwItem[] }>('/api/hwcheck'),
+  hwAnswer: (id: string, answer: 'yes' | 'no' | '') => post('/api/hwcheck', { id, answer }),
+  news: () => get<UpdateNews>('/api/news'),
+  newsSeen: () => post('/api/news/seen', {}),
+  speak: (text: string) => post('/api/speak', { text }),
+  diskInstall: () => get<InstallInfo>('/api/install'),
+  diskInstallStart: (disk: string) => post('/api/install', { disk, confirm: 'erase' }),
   wifi: (scan = true) => get<{ status: WifiStatus; networks: WifiNetwork[]; error?: string }>('/api/wifi?scan=' + (scan ? '1' : '0')),
   wifiConnect: (ssid: string, password: string) => post<WifiStatus>('/api/wifi/connect', { ssid, password }),
   update: () => get<UpdateStatus>('/api/update'),

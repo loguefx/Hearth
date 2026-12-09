@@ -9,3 +9,5 @@ installKeyboard(goHome, () => (ui.quick = !ui.quick));
 mount(App, { target: document.getElementById('app')! });
 refreshAll();
 connectEvents();
+// Testing: /#debug exposes the interface's state for scripted screenshots.
+if (location.hash.includes('debug')) (window as unknown as { hearthUI: typeof ui }).hearthUI = ui;

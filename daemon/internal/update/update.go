@@ -255,6 +255,7 @@ func (u *Updater) Install(ctx context.Context) error {
 		u.set(func(s *Status) { s.State, s.Error = "error", err.Error() })
 		return err
 	}
+	writeNews(u.StateDir, News{Version: rel.Version, From: u.Current, Notes: rel.Notes, At: time.Now().UTC()})
 	if err := writePending(u.StateDir, pending{From: u.Current, To: rel.Version}); err != nil {
 		u.Log.Warn("could not write pending marker", "err", err)
 	}
@@ -352,6 +353,36 @@ type pending struct {
 	Attempts int    `json:"attempts"`
 }
 
+// News: what the TV shows once after an update ("Hearth updated to 0.3.0" and its notes),
+// or that an update didn't start and the previous version came back.
+type News struct {
+	Version    string    `json:"version"`
+	From       string    `json:"from"`
+	Notes      string    `json:"notes"`
+	At         time.Time `json:"at"`
+	RolledBack bool      `json:"rolledBack,omitempty"`
+}
+
+func newsPath(dir string) string { return filepath.Join(dir, "update-news.json") }
+
+func writeNews(dir string, n News) {
+	b, _ := json.Marshal(n)
+	_ = os.WriteFile(newsPath(dir), b, 0o644)
+}
+
+// ReadNews returns the update news not yet shown (ok false when there's none).
+func ReadNews(dir string) (News, bool) {
+	var n News
+	b, err := os.ReadFile(newsPath(dir))
+	if err != nil || json.Unmarshal(b, &n) != nil {
+		return n, false
+	}
+	return n, true
+}
+
+// NewsSeen forgets the news once the TV showed it.
+func NewsSeen(dir string) { _ = os.Remove(newsPath(dir)) }
+
 func pendingPath(dir string) string { return filepath.Join(dir, "update-pending.json") }
 
 func writePending(dir string, p pending) error {
@@ -382,6 +413,7 @@ func StartupCheck(log *slog.Logger, stateDir string) (rolledBack bool) {
 		if _, err := os.Stat(exe + ".old"); err == nil {
 			if err := os.Rename(exe+".old", exe); err == nil {
 				log.Error("update failed to start twice; rolled back", "bad", p.To, "restored", p.From)
+				writeNews(stateDir, News{Version: p.From, From: p.To, At: time.Now().UTC(), RolledBack: true})
 				os.Remove(pendingPath(stateDir))
 				return true
 			}

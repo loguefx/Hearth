@@ -1,0 +1,67 @@
+#!/bin/bash
+# Network folders (Settings → Media → Network folders): mount one read-only for Local Files.
+#
+#   share-mount mount <id>     (hearth-share@<id>.service)
+#   share-mount umount <id>
+#
+# Hearth writes /var/lib/hearth/shares/<id>.conf (KIND, SERVER, SHARE) and, for SMB with a
+# sign-in, <id>.cred (username=/password=). Everything is checked here: the folder always
+# mounts at /media/hearth-net/<id>, read-only, and nothing on it can run.
+set -euo pipefail
+ACTION=${1:?}; ID=${2:?}
+[[ "$ID" =~ ^[a-z0-9]{1,16}$ ]] || { echo "bad id" >&2; exit 2; }
+DIR=/var/lib/hearth/shares
+MNT=/media/hearth-net/$ID
+ERR=/run/hearth-shares/$ID.err
+mkdir -p /run/hearth-shares; chmod 755 /run/hearth-shares
+fail() { echo "$1" > "$ERR"; echo "share-mount: $1" >&2; exit 1; }
+
+if [ "$ACTION" = umount ]; then
+  umount -l "$MNT" 2>/dev/null || true
+  rmdir "$MNT" 2>/dev/null || true
+  rm -f "$ERR"
+  exit 0
+fi
+[ "$ACTION" = mount ] || { echo "usage: share-mount mount|umount <id>" >&2; exit 2; }
+
+CONF=$DIR/$ID.conf
+[ -f "$CONF" ] || fail "This network folder isn't set up any more."
+KIND=$(sed -n 's/^KIND=//p' "$CONF" | head -1)
+SERVER=$(sed -n 's/^SERVER=//p' "$CONF" | head -1)
+SHARE=$(sed -n 's/^SHARE=//p' "$CONF" | head -1)
+# A host name or IPv4/IPv6 address; a share name or export path without "..".
+[[ "$SERVER" =~ ^[A-Za-z0-9._:-]{1,253}$ ]] || fail "That server name isn't valid."
+[[ "$SHARE" =~ ^[A-Za-z0-9\ ._/\$@+-]{1,255}$ ]] && [[ "$SHARE" != *..* ]] || fail "That folder name isn't valid."
+host=$SERVER; [[ "$SERVER" == *:* ]] && host="[$SERVER]"
+
+mkdir -p "$MNT"
+mountpoint -q "$MNT" && umount -l "$MNT" || true
+uid=$(id -u hearth); gid=$(id -g hearth)
+out=""
+case $KIND in
+  smb)
+    SHARE=${SHARE#/}
+    opts="ro,nosuid,nodev,noexec,uid=$uid,gid=$gid,file_mode=0444,dir_mode=0555,soft,echo_interval=10"
+    if [ -f "$DIR/$ID.cred" ]; then opts="$opts,credentials=$DIR/$ID.cred"; else opts="$opts,guest"; fi
+    out=$(timeout 30 mount -t cifs "//$host/$SHARE" "$MNT" -o "$opts" 2>&1) || {
+      case $out in
+        *"error(13)"*|*"Permission denied"*) fail "The server didn't accept that user name or password." ;;
+        *"error(2)"*|*"No such file"*) fail "The server has no shared folder called “$SHARE”." ;;
+        *"error(112)"*|*"error(113)"*|*"Host is down"*|*"could not resolve"*|*"resolve"*) fail "Couldn't reach $SERVER." ;;
+        *) fail "Couldn't open it: ${out##*: }" ;;
+      esac
+    }
+    ;;
+  nfs)
+    [[ "$SHARE" == /* ]] || SHARE=/$SHARE
+    out=$(timeout 30 mount -t nfs "$host:$SHARE" "$MNT" -o "ro,nosuid,nodev,noexec,soft,timeo=100,retrans=2" 2>&1) || {
+      case $out in
+        *"access denied"*|*"Permission denied"*) fail "The server didn't allow this TV to open $SHARE." ;;
+        *"No such file"*) fail "The server has no folder $SHARE." ;;
+        *) fail "Couldn't reach $SERVER: ${out##*: }" ;;
+      esac
+    }
+    ;;
+  *) fail "Unknown kind of network folder." ;;
+esac
+rm -f "$ERR"

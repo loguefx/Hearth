@@ -249,12 +249,12 @@ export class PartyClock {
     };
   }
 
-  /** Seconds into the video the party is at now. */
-  pos() {
+  /** Seconds into the video the party is at now (or at performance.now() time `at`). */
+  pos(at = performance.now()) {
     const s = this.view?.state;
     if (!s) return 0;
     if (!s.playing) return s.pos;
-    return s.pos + Math.max(0, performance.now() + this.offset - s.at / 1e6) / 1000;
+    return s.pos + Math.max(0, at + this.offset - s.at / 1e6) / 1000;
   }
 
   stop() {

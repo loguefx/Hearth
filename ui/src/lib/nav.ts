@@ -20,6 +20,34 @@ export function setNavSound(on: boolean) {
   soundOn = on;
 }
 
+// Spoken feedback (Settings → Accessibility): whatever gets focus is read out.
+let speaker: ((text: string) => void) | null = null;
+let speakTimer = 0;
+function onFocusIn(e: FocusEvent) {
+  const el = e.target as HTMLElement | null;
+  if (!speaker || !el?.hasAttribute?.('data-nav')) return;
+  const text = describe(el);
+  clearTimeout(speakTimer);
+  // Moving quickly through a row only reads where you stop.
+  speakTimer = window.setTimeout(() => speaker?.(text), 120);
+}
+/** What a screen reader would say for el: its label, or its text, plus on/off for switches. */
+export function describe(el: HTMLElement): string {
+  let text = el.getAttribute('aria-label') || el.innerText || el.getAttribute('title') || '';
+  const sw = el.querySelector('[aria-label="On"], [aria-label="Off"]');
+  if (sw) text += ', ' + sw.getAttribute('aria-label');
+  if (el.classList.contains('danger')) text += ', careful';
+  return text;
+}
+export function setSpeaker(fn: ((text: string) => void) | null) {
+  if (fn && !speaker) document.addEventListener('focusin', onFocusIn, true);
+  if (!fn && speaker) document.removeEventListener('focusin', onFocusIn, true);
+  speaker = fn;
+}
+export function say(text: string) {
+  speaker?.(text);
+}
+
 function tick() {
   if (!soundOn) return;
   audio ??= new AudioContext();

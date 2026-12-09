@@ -1,0 +1,45 @@
+#!/bin/bash
+# Factory reset: forget everything that makes this Hearth someone's, and start first-time
+# setup. The installed system, its update slots and Hearth's own updates stay as they are.
+#
+#   factory-reset          from Settings → System (hearth-factory-reset.service): erase, restart
+#   factory-reset --boot   at boot, when a file named hearth-reset (any extension) is on the
+#                          boot partition, or the kernel command line has hearth.reset
+#
+# Erases: Hearth's data (settings, profiles, sign-ins, history, paired phones, linked TVs,
+# recordings list), the hearth user's home (web app data, Flathub apps, sound settings),
+# Wi-Fi networks and Bluetooth pairings.
+set -uo pipefail
+log() { echo "hearth-factory-reset: $*"; }
+boot=false; [ "${1:-}" = --boot ] && boot=true
+
+if ! $boot; then
+  systemctl stop hearthd.service hearth-session.service 2>/dev/null || true
+fi
+rm -f /boot/efi/hearth-reset* /boot/firmware/hearth-reset* 2>/dev/null || true
+
+# Hearth's data; .firstboot-done stays (the drive is already laid out).
+if [ -d /var/lib/hearth ]; then
+  find /var/lib/hearth -mindepth 1 -maxdepth 1 ! -name .firstboot-done -exec rm -rf {} +
+  chown hearth:hearth /var/lib/hearth
+fi
+# The hearth user's home, back to a fresh one.
+if [ -d /home/hearth ]; then
+  find /home/hearth -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+  cp -a /etc/skel/. /home/hearth/ 2>/dev/null || true
+  chown -R hearth:hearth /home/hearth
+fi
+# Wi-Fi networks (wired connections are automatic and need nothing saved).
+find /etc/NetworkManager/system-connections -mindepth 1 -delete 2>/dev/null || true
+# Bluetooth pairings.
+find /var/lib/bluetooth -mindepth 1 -delete 2>/dev/null || true
+# The name on the network goes back to "hearth".
+if [ "$(cat /etc/hostname 2>/dev/null)" != hearth ]; then
+  echo hearth > /etc/hostname
+fi
+sync
+log "erased"
+
+if ! $boot; then
+  systemctl reboot
+fi

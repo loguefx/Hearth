@@ -41,7 +41,7 @@ jobs:
             CHANNEL=${{ steps.ch.outputs.channel }} \
             FEED=https://github.com/${{ github.repository }}/releases/latest/download \
             BASE=https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME} \
-            NOTES="$(git tag -l --format='%(contents:subject)' ${GITHUB_REF_NAME})"
+            NOTES="$(git tag -l --format='%(contents:subject)%0a%(contents:body)' ${GITHUB_REF_NAME})"
 
       - name: Publish GitHub release
         env:

@@ -8,10 +8,10 @@ store, casting, HDMI-CEC and over-the-air updates.
 
 | Milestone | What | State |
 |---|---|---|
-| **1 · Software** | TV interface, app store, Continue watching, phone remote, HDMI-CEC, Jellyfin + local playback, OTA app updates | **Built, runs in dev mode on a PC** |
-| 2 · Device images | Bootable USB/SD images: any x86_64 PC (BIOS/UEFI/Secure Boot) and Raspberry Pi 3/4/5; Wi-Fi setup; automatic OS updates | **Both images build. PC image verified in a VM (BIOS, UEFI, Secure Boot); Pi image boots to Hearth in emulation, needs a real Pi for the screen.** Display/sound/Bluetooth settings still to do |
-| 3 · Casting | YouTube cast, AirPlay, DLNA/UPnP, Jellyfin "Play on" receivers | Planned |
-| 4 · Polish | ~~Native Jellyfin browsing~~ (done), custom player overlay, layer-shell quick panel over apps | Planned |
+| **1 · Software** | TV interface, app store, Continue watching, phone remote, HDMI-CEC, Jellyfin + local playback, OTA app updates | **Built** |
+| **2 · Device images** | Bootable USB/SD images for any x86_64 PC and Raspberry Pi 3/4/5, safe A/B system updates, install to an internal drive, factory reset, backup/restore | **Built.** PC image verified in a VM (BIOS, UEFI, Secure Boot); Pi image builds in CI, needs a real Pi for the screen |
+| **3 · Casting & together** | YouTube (DIAL), AirPlay (+ mirroring), DLNA, Jellyfin "Play on", Spotify Connect, Watch together across TVs and with friends | **Built** |
+| **4 · Polish** | Profiles and kids rules, For You, search across services, Live TV, accessibility, privacy page, hardware check | **Built**; real-TV testing in progress |
 
 ## Make a bootable stick
 
@@ -55,6 +55,7 @@ daemon/                 Go: hearthd (single static binary, UI embedded)
   internal/watch        on-device Continue-watching history
   internal/extension    Companion browser extension (watch tracking + Back key)
   internal/update       signed OTA updates with automatic rollback
+  internal/speech       spoken feedback (espeak-ng)
 ui/                     Svelte 5 TV interface + phone remote
 os/                     device images: build.sh, builder (Docker), overlay (files added to the OS)
 docs/                   design docs

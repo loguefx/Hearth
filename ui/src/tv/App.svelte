@@ -15,6 +15,8 @@
   import PinPad from './PinPad.svelte';
   import IRLearn from './IRLearn.svelte';
   import TimesUp from './TimesUp.svelte';
+  import WhatsNew from './WhatsNew.svelte';
+  import type { UpdateNews } from '../lib/api';
   import Calibrate from './Calibrate.svelte';
   import MusicScreen from './MusicScreen.svelte';
   import Screensaver from './Screensaver.svelte';
@@ -23,6 +25,13 @@
   import Setup from './Setup.svelte';
   import Sources from './Sources.svelte';
   import Store from './Store.svelte';
+
+  // What's new after an update: once, when Hearth is set up and nothing else is in front.
+  let news = $state<UpdateNews | null>(null);
+  $effect(() => {
+    if (!ui.state?.settings.setupDone) return;
+    api.news().then((n) => { if (n.app || n.system) news = n; }).catch(() => {});
+  });
 
   // Back walks the view stack. Overlays register their own handlers on top of this one.
   onBack(() => goBack());
@@ -100,8 +109,9 @@
       </div>
     {/key}
   {/if}
-  {#if ui.state?.profile.kids && ui.state.profile.allowed > 0 && ui.state.profile.usedToday >= ui.state.profile.allowed && !ui.picker}<TimesUp />{/if}
+  {#if ui.state?.profile.kids && (ui.state.profile.asleep || (ui.state.profile.allowed > 0 && ui.state.profile.usedToday >= ui.state.profile.allowed)) && !ui.picker}<TimesUp />{/if}
   {#if ui.picker && ui.state?.settings.setupDone}<ProfilePicker />{/if}
+  {#if news && !ui.picker && !ui.standby}<WhatsNew {news} ondone={() => (news = null)} />{/if}
   {#if ui.irLearn}<IRLearn ondone={() => (ui.irLearn = false)} />{/if}
   {#if ui.pin}<PinPad />{/if}
   <Overlays />

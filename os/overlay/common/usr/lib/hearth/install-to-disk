@@ -1,0 +1,165 @@
+#!/bin/bash
+# Install Hearth from the USB stick / SD card it's running from onto an internal drive
+# (an SSD, NVMe or eMMC in a PC; a USB SSD or NVMe on a Raspberry Pi), keeping everything:
+# settings, profiles, sign-ins, Wi-Fi networks, Bluetooth pairings.
+#
+#   install-to-disk /dev/nvme0n1      (run as hearth-install@dev-nvme0n1.service)
+#
+# The drive is erased. It gets the stick's boot area (bootloaders and the boot partition,
+# copied as they are) and a fresh system slot A holding a copy of the running system and
+# the data. On its first start it lays itself out like a freshly flashed drive: slot B
+# and the data partition (/usr/lib/hearth/firstboot), so safe A/B updates work there too.
+# Progress for Hearth's screen: /run/hearth-install/status.json.
+set -euo pipefail
+T=${1:?usage: install-to-disk /dev/<disk>}
+ST=/run/hearth-install
+MNT=/mnt/hearth-install
+mkdir -p "$ST"; chmod 755 "$ST"
+STEP=checking
+status() { # state step percent [error]
+  local err=${4:-}
+  err=${err//\\/\\\\}; err=${err//\"/\\\"}
+  printf '{"state":"%s","step":"%s","percent":%d,"disk":"%s","error":"%s","at":"%s"}\n' \
+    "$1" "$2" "${3:-0}" "$T" "$err" "$(date -u +%FT%TZ)" > "$ST/status.json.tmp"
+  mv "$ST/status.json.tmp" "$ST/status.json"
+}
+fail() { status failed "$STEP" 0 "$1"; echo "hearth-install: $1" >&2; exit 1; }
+cleanup() {
+  umount -R "$MNT" 2>/dev/null || true
+  umount "$MNT.boot" 2>/dev/null || true
+  mount -o remount,rw "$BOOTMNT" 2>/dev/null || true
+}
+trap 'rc=$?; cleanup; [ $rc -eq 0 ] || grep -q "\"failed\"" "$ST/status.json" 2>/dev/null || status failed "$STEP" 0 "stopped while $STEP"' EXIT
+status running checking 0
+
+# --- the drive we're running from ---
+SRC=$(findmnt -no SOURCE /)
+SDISK=/dev/$(lsblk -no PKNAME "$SRC" | head -1)
+BOOTMNT=/boot/efi; pi=false
+if [ -e /proc/device-tree/model ] && mountpoint -q /boot/firmware; then BOOTMNT=/boot/firmware; pi=true; fi
+mountpoint -q "$BOOTMNT" || fail "no boot partition is mounted"
+# System slot A on the stick (it marks where the copied boot area ends). Older images
+# have one system partition without the label: that's the running one.
+APART=$(lsblk -lnpo NAME,LABEL "$SDISK" | awk '$2=="hearth-a"{print $1}' | head -1)
+[ -n "$APART" ] || APART=$SRC
+ANUM=$(cat "/sys/class/block/$(basename "$APART")/partition")
+PREFIX=$(( $(cat "/sys/class/block/$(basename "$APART")/start") * 512 )) # bytes before slot A
+LABEL=$(blkid -s PTTYPE -o value "$SDISK")
+
+# --- the target drive ---
+[ -b "$T" ] || fail "$T isn't a drive"
+[ "$(lsblk -dno TYPE "$T")" = disk ] || fail "$T isn't a whole drive"
+[ "$(readlink -f "$T")" != "$(readlink -f "$SDISK")" ] || fail "that's the drive Hearth is running from"
+if lsblk -lnpo MOUNTPOINTS "$T" | grep -q .; then fail "something on $T is in use"; fi
+TSIZE=$(blockdev --getsize64 "$T")
+USED=$(df -B1 --output=used / | tail -1)
+for d in /var/lib/hearth /home/hearth; do USED=$(( USED + $(du -sxb "$d" 2>/dev/null | cut -f1 || echo 0) )); done
+# Slot A like a freshly built image: the system ×1.5 + 1.5 GB of room for updates.
+ASIZE=$(( (USED * 3 / 2 + 1536 * 1024 * 1024) / 1048576 * 1048576 ))
+NEED=$(( PREFIX + ASIZE + 1024 * 1024 * 1024 ))
+[ "$TSIZE" -ge "$NEED" ] || fail "the drive is too small: Hearth needs $(( NEED / 1000000000 + 1 )) GB"
+
+# --- 1. the boot area: partition table, bootloaders, boot partition ---
+STEP=boot; status running boot 2
+for p in $(lsblk -lnpo NAME,TYPE "$T" | awk '$2=="part"{print $1}'); do wipefs -qaf "$p" || true; done
+wipefs -qaf "$T"
+# Hold the boot partition still while it's copied.
+sync
+mount -o remount,ro "$BOOTMNT" 2>/dev/null || echo "hearth-install: boot partition stays writable during the copy" >&2
+dd if="$SDISK" of="$T" bs=4M count="$PREFIX" iflag=count_bytes conv=fsync status=none
+mount -o remount,rw "$BOOTMNT" 2>/dev/null || true
+
+# Partitions: keep the boot ones, drop the stick's system/data partitions, add slot A.
+STEP=partitions; status running partitions 6
+if [ "$LABEL" = gpt ]; then
+  sfdisk -q --no-reread --relocate gpt-bak-std "$T" 2>/dev/null || true
+fi
+for n in $(sfdisk -d "$T" 2>/dev/null | sed -n "s|^$T[^0-9]*\([0-9]\+\) :.*|\1|p" | sort -rn); do
+  [ "$n" -ge "$ANUM" ] && sfdisk -q --no-reread --delete "$T" "$n" >/dev/null
+done
+ASTART=$(( PREFIX / $(cat "/sys/class/block/$(basename "$T")/queue/logical_block_size") ))
+ASECT=$(( ASIZE / $(cat "/sys/class/block/$(basename "$T")/queue/logical_block_size") ))
+if [ "$LABEL" = gpt ]; then
+  printf 'start=%s, size=%s, type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name="hearth-a"\n' "$ASTART" "$ASECT" | sfdisk -q --append --no-reread "$T"
+  # Its own disk and partition ids (the copies would clash with the stick's).
+  sfdisk -q --disk-id "$T" "$(cat /proc/sys/kernel/random/uuid)" 2>/dev/null || true
+else
+  printf 'start=%s, size=%s, type=83\n' "$ASTART" "$ASECT" | sfdisk -q --append --no-reread "$T"
+fi
+partx -u "$T" 2>/dev/null || partx -a "$T" 2>/dev/null || true
+udevadm settle
+TA=$(lsblk -lnpo NAME,TYPE "$T" | awk '$2=="part"{print $1}' | sed -n "${ANUM}p")
+[ -b "$TA" ] || fail "the new system partition didn't appear"
+TBOOT=$(lsblk -lnpo NAME,FSTYPE "$T" | awk '$2=="vfat"{print $1}' | head -1)
+[ -b "$TBOOT" ] || fail "the boot partition didn't copy"
+
+# --- 2. the system ---
+STEP=system; status running system 8
+mkfs.ext4 -q -F -m 1 -L hearth-a -O ^orphan_file "$TA"
+mkdir -p "$MNT"
+mount "$TA" "$MNT"
+# -x: only the system itself (not /proc, /run, the boot partition or the data partition).
+set +e
+rsync -aHAXx --numeric-ids --no-inc-recursive --info=progress2 \
+  --exclude=/tmp/'*' --exclude=/var/tmp/'*' --exclude=/var/cache/apt/archives/'*.deb' --exclude=/swapfile \
+  / "$MNT/" | tr '\r' '\n' | while read -r _ pct _; do
+    p=${pct%\%}; [[ "$p" =~ ^[0-9]+$ ]] && status running system $(( 8 + p * 72 / 100 ))
+  done
+rc=${PIPESTATUS[0]}
+set -e
+# 24: files that vanished while copying (logs, caches): fine on a running system.
+[ "$rc" -eq 0 ] || [ "$rc" -eq 24 ] || fail "copying the system failed (rsync $rc)"
+
+# --- 3. your data (on a two-slot stick it lives on the data partition) ---
+STEP=data; status running data 82
+for d in /var/lib/hearth /home/hearth /etc/NetworkManager/system-connections /var/lib/bluetooth; do
+  [ -d "$d" ] || continue
+  mkdir -p "$MNT$d"
+  rc=0; rsync -aHAX --numeric-ids --exclude=/.cache/ "$d/" "$MNT$d/" || rc=$?
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 24 ] || fail "copying $d failed (rsync $rc)"
+done
+# First start on the drive lays it out (slot B, data partition).
+rm -f "$MNT/var/lib/hearth/.firstboot-done"
+sed -i '/^LABEL=hearth-data /d; \|^/data/|d; s|^LABEL=hearth-[ab] |LABEL=hearth-a |' "$MNT/etc/fstab"
+# Until then, updates work the single-slot way (firstboot switches them over again).
+[ "$(readlink "$MNT/etc/systemd/system/unattended-upgrades.service" 2>/dev/null)" = /dev/null ] && rm -f "$MNT/etc/systemd/system/unattended-upgrades.service"
+systemctl --root="$MNT" disable hearth-sysupdate.timer hearth-slot-confirm.service >/dev/null 2>&1 || true
+systemctl --root="$MNT" enable apt-daily-upgrade.timer unattended-upgrades.service >/dev/null 2>&1 || true
+rm -rf "$MNT/data"; mkdir -p "$MNT/data"
+sync
+umount "$MNT"
+
+# --- 4. boot from slot A ---
+STEP=bootloader; status running bootloader 94
+mkdir -p "$MNT.boot"
+mount "$TBOOT" "$MNT.boot"
+if $pi; then
+  FW=$MNT.boot
+  cur=$(sed -n 's/.*hearth\.slot=\([ab]\).*/\1/p' /proc/cmdline | head -1); cur=${cur:-a}
+  ptuuid=$(blkid -s PTUUID -o value "$T")
+  if [ -d "$FW/slot-$cur" ]; then
+    if [ "$cur" != a ]; then rm -rf "$FW/slot-a"; cp -a "$FW/slot-$cur" "$FW/slot-a"; fi
+    rm -rf "$FW/slot-b" "$FW/tryboot.txt"
+  else
+    # One-slot stick: the kernel is at the top of the boot partition. Put it in slot-a/
+    # (where the A/B layout looks for it); firstboot moves it back if the drive stays one-slot.
+    mkdir -p "$FW/slot-a"
+    mv "$FW"/kernel8.img "$FW"/initramfs8 "$FW"/*.dtb "$FW/slot-a/" 2>/dev/null || true
+    [ -d "$FW/overlays" ] && mv "$FW/overlays" "$FW/slot-a/"
+    [ -f "$FW/cmdline.txt" ] && mv "$FW/cmdline.txt" "$FW/slot-a/cmdline.txt"
+    grep -q '^os_prefix=' "$FW/config.txt" || sed -i '0,/^arm_64bit=1/s//arm_64bit=1\n# The system slot to boot (A or B).\nos_prefix=slot-a\//' "$FW/config.txt"
+  fi
+  sed -i "s|^os_prefix=.*|os_prefix=slot-a/|" "$FW/config.txt"
+  sed -i "s|root=[^ ]*|root=PARTUUID=$ptuuid-$(printf %02x "$ANUM")|; s|hearth\.slot=[ab]|hearth.slot=a|" "$FW/slot-a/cmdline.txt"
+  grep -q 'hearth\.slot=' "$FW/slot-a/cmdline.txt" || sed -i 's|$| hearth.slot=a|' "$FW/slot-a/cmdline.txt"
+else
+  if [ -f "$MNT.boot/hearth/grubenv" ]; then
+    grub-editenv "$MNT.boot/hearth/grubenv" set slot=a
+    grub-editenv "$MNT.boot/hearth/grubenv" unset try
+  fi
+fi
+sync
+umount "$MNT.boot"
+STEP=done
+status done done 100
+echo "hearth-install: installed on $T"

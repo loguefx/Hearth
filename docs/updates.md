@@ -62,7 +62,10 @@ git push origin v0.2.0
 ```
 
 GitHub Actions (`.github/workflows/release.yml`) builds both architectures, signs
-`stable.json`, and publishes the release. Devices pick it up within 6 hours, or
+`stable.json`, and publishes the release. The tag's message becomes the release notes:
+its first line and body, one change per line (`- Faster home screen`). After updating,
+each TV shows them once ("What's new in Hearth 0.2.0"), and says so if an update didn't
+start and the previous version came back. Devices pick it up within 6 hours, or
 immediately with Settings → Updates → Check. A tag with a suffix (`v0.3.0-beta.1`) goes
 to the beta channel only.
 

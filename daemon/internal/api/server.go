@@ -10,6 +10,7 @@ import (
 	"hearth/internal/livetv"
 	"hearth/internal/peers"
 	"hearth/internal/profiles"
+	"hearth/internal/speech"
 	"hearth/internal/tmdb"
 	"io/fs"
 	"log/slog"
@@ -78,14 +79,20 @@ type Server struct {
 	dlMu        sync.Mutex
 	downloading map[string]bool // Flathub apps being installed
 	sb          standby         // instant-on standby state
+	pwr         powerLog        // hours on / asleep / in deep sleep
+	pairLimit   rateLimit       // pairing starts
 	setup       setupState      // phone setup (and its hotspot)
 
 	castMu      sync.Mutex
 	castDecided map[string]bool      // guest address → allowed (answered on the TV)
 	castAsks    map[string]chan bool // open "may this device cast?" questions
 	phoneIPs    map[string]time.Time // addresses paired phones were last seen at
-	jfCache     []watch.Entry
-	jfAt        time.Time
+	Speech      *speech.Speaker      // spoken feedback (Accessibility)
+	// Restart reloads hearthd in place (same PID), e.g. after restoring a backup.
+	Restart func()
+
+	jfCache []watch.Entry
+	jfAt    time.Time
 }
 
 func randKey() string {
@@ -219,6 +226,23 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/spotify", s.spotifyGet)
 	api.HandleFunc("POST /api/homeassistant", s.haSet)
 	api.HandleFunc("GET /api/diagnostics", s.diagnostics)
+	api.HandleFunc("GET /api/backup", s.backupDownload)
+	api.HandleFunc("POST /api/backup/restore", s.backupRestore)
+	api.HandleFunc("POST /api/system/reset", s.factoryReset)
+	api.HandleFunc("POST /api/speak", s.speak)
+	api.HandleFunc("GET /api/news", s.news)
+	api.HandleFunc("GET /api/power", s.power7)
+	api.HandleFunc("GET /api/hwcheck", s.hwCheck)
+	api.HandleFunc("POST /api/hwcheck", s.hwAnswer)
+	api.HandleFunc("POST /api/news/seen", s.newsSeen)
+	api.HandleFunc("GET /api/privacy", s.privacy)
+	api.HandleFunc("POST /api/profiles/erase", s.profileErase)
+	api.HandleFunc("GET /api/shares", s.sharesGet)
+	api.HandleFunc("POST /api/shares", s.shareAdd)
+	api.HandleFunc("POST /api/shares/remove", s.shareRemove)
+	api.HandleFunc("POST /api/shares/retry", s.shareRetry)
+	api.HandleFunc("GET /api/install", s.installState)
+	api.HandleFunc("POST /api/install", s.installStart)
 	api.HandleFunc("GET /api/ir", s.irState)
 	api.HandleFunc("POST /api/ir/learn", s.irLearnStart)
 	api.HandleFunc("POST /api/ir/stop", s.irLearnStop)

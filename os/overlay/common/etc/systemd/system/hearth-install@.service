@@ -1,0 +1,10 @@
+# Started by Hearth (Settings → System → Install on this device): install-to-disk /dev/<disk>.
+# The instance is the drive, systemd-escaped: hearth-install@dev-nvme0n1.service.
+[Unit]
+Description=Hearth: install on /%I
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hearth/install-to-disk /%I
+TimeoutStartSec=3h
+Nice=5

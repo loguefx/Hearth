@@ -7,4 +7,12 @@ polkit.addRule(function (action, subject) {
       action.id.indexOf("org.freedesktop.login1.power-off") === 0 ||
       action.id.indexOf("org.freedesktop.login1.suspend") === 0) return polkit.Result.YES;
   if (action.id === "org.freedesktop.timedate1.set-timezone") return polkit.Result.YES;
+  // Hearth's own root jobs, each a fixed program: factory reset, install to an internal
+  // drive, and mounting network folders the person added (checked by the helper).
+  if (action.id === "org.freedesktop.systemd1.manage-units") {
+    var unit = action.lookup("unit") || "", verb = action.lookup("verb") || "";
+    if (unit === "hearth-factory-reset.service" && verb === "start") return polkit.Result.YES;
+    if (/^hearth-install@[A-Za-z0-9\\x-]+\.service$/.test(unit) && (verb === "start" || verb === "stop")) return polkit.Result.YES;
+    if (/^hearth-share@[a-z0-9]+\.service$/.test(unit) && (verb === "start" || verb === "stop" || verb === "restart")) return polkit.Result.YES;
+  }
 });

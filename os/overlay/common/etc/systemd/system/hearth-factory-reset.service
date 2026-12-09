@@ -1,0 +1,7 @@
+# Started by Hearth (Settings → System → Erase and reset). Erases and restarts.
+[Unit]
+Description=Hearth: factory reset
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hearth/factory-reset
